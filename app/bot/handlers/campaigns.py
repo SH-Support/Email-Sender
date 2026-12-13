@@ -1,14 +1,11 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from html import escape
-from zoneinfo import ZoneInfo
-
 from aiogram import Router, F
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy import select, func
-
 from app.bot.keyboards import section_menu
 from app.core.config import settings
 from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient
@@ -19,14 +16,23 @@ from app.services.permissions import has_permission
 
 router = Router()
 
-
 class CampaignWizard(StatesGroup):
-    name = State()
     subject = State()
     body = State()
-    html_body = State()
-    schedule = State()
+    duration = State()
+    count = State()
 
+async def _account_keyboard(state: FSMContext, accounts: list[EmailAccount]):
+    data = await state.get_data()
+    selected = set(data.get("selected_account_ids", []))
+    kb = InlineKeyboardBuilder()
+    for account in accounts:
+        mark = "✅" if account.id in selected else "▫️"
+        kb.button(text=f"{mark} {account.label} · {account.sender_email}", callback_data=f"campaign:toggle:{account.id}")
+    kb.button(text="ادامه ➡️", callback_data="campaign:accounts_done")
+    kb.button(text="🔙 بازگشت", callback_data="menu:campaigns")
+    kb.adjust(1)
+    return kb.as_markup()
 
 @router.callback_query(F.data == "campaign:create")
 async def start_campaign(query: CallbackQuery, state: FSMContext) -> None:
@@ -37,21 +43,17 @@ async def start_campaign(query: CallbackQuery, state: FSMContext) -> None:
         accounts = list((await session.scalars(select(EmailAccount).where(
             EmailAccount.active.is_(True)).order_by(EmailAccount.id))).all())
     if not accounts:
-        await query.message.answer("ابتدا از بخش حساب‌های ایمیل یک حساب SMTP متصل کنید.")
+        await query.message.answer("ابتدا حداقل یک حساب ایمیل فعال متصل کنید.")
         await query.answer()
         return
-    kb = InlineKeyboardBuilder()
-    for account in accounts:
-        kb.button(text=f"{account.label} · {account.sender_email}", callback_data=f"campaign:account:{account.id}")
-    kb.button(text="🔙 بازگشت", callback_data="menu:campaigns")
-    kb.adjust(1)
     await state.clear()
-    await query.message.answer("حساب فرستنده کمپین را انتخاب کنید:", reply_markup=kb.as_markup())
+    await state.update_data(selected_account_ids=[])
+    await query.message.answer("مرحله ۱ از ۵ — یک یا چند حساب فرستنده را انتخاب کن؛ برای انتخاب چند حساب، چند دکمه را بزن:",
+        reply_markup=await _account_keyboard(state, accounts))
     await query.answer()
 
-
-@router.callback_query(F.data.startswith("campaign:account:"))
-async def choose_account(query: CallbackQuery, state: FSMContext) -> None:
+@router.callback_query(F.data.startswith("campaign:toggle:"))
+async def toggle_campaign_account(query: CallbackQuery, state: FSMContext) -> None:
     if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
@@ -61,38 +63,41 @@ async def choose_account(query: CallbackQuery, state: FSMContext) -> None:
         await query.answer("حساب نامعتبر است", show_alert=True)
         return
     async with SessionLocal() as session:
-        account = await session.scalar(select(EmailAccount).where(
-            EmailAccount.id == account_id, EmailAccount.active.is_(True)))
+        account = await session.scalar(select(EmailAccount).where(EmailAccount.id == account_id, EmailAccount.active.is_(True)))
+        accounts = list((await session.scalars(select(EmailAccount).where(EmailAccount.active.is_(True)).order_by(EmailAccount.id))).all())
     if account is None:
-        await query.answer("حساب پیدا نشد", show_alert=True)
+        await query.answer("این حساب فعال نیست.", show_alert=True)
         return
-    await state.update_data(account_id=account_id)
-    await state.set_state(CampaignWizard.name)
-    await query.message.answer("نام کمپین را وارد کنید:")
-    await query.answer()
+    data = await state.get_data()
+    selected = set(data.get("selected_account_ids", []))
+    if account_id in selected:
+        selected.remove(account_id)
+    else:
+        selected.add(account_id)
+    await state.update_data(selected_account_ids=sorted(selected))
+    await query.message.edit_reply_markup(reply_markup=await _account_keyboard(state, accounts))
+    await query.answer("انتخاب به‌روزرسانی شد.")
 
-
-@router.message(CampaignWizard.name)
-async def campaign_name(message: Message, state: FSMContext) -> None:
-    name = (message.text or "").strip()
-    if not 2 <= len(name) <= 160:
-        await message.answer("نام کمپین باید بین ۲ تا ۱۶۰ نویسه باشد.")
+@router.callback_query(F.data == "campaign:accounts_done")
+async def campaign_accounts_done(query: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    ids = data.get("selected_account_ids", [])
+    if not ids:
+        await query.answer("حداقل یک حساب انتخاب کن.", show_alert=True)
         return
-    await state.update_data(name=name)
     await state.set_state(CampaignWizard.subject)
-    await message.answer("موضوع ایمیل (Subject) را وارد کنید:")
-
+    await query.message.answer("مرحله ۲ از ۵ — موضوع ایمیل (Subject) را وارد کن:")
+    await query.answer()
 
 @router.message(CampaignWizard.subject)
 async def campaign_subject(message: Message, state: FSMContext) -> None:
     subject = (message.text or "").strip()
     if not subject or len(subject) > 998:
-        await message.answer("موضوع ایمیل خالی یا بیش از حد طولانی است.")
+        await message.answer("موضوع خالی یا بیش از حد طولانی است؛ دوباره بفرست.")
         return
     await state.update_data(subject=subject)
     await state.set_state(CampaignWizard.body)
-    await message.answer("متن ساده ایمیل را ارسال کنید. برای لغو /cancel را بفرستید.")
-
+    await message.answer("مرحله ۳ از ۵ — متن ایمیل را بفرست. برای لغو /cancel را بفرست.")
 
 @router.message(CampaignWizard.body)
 async def campaign_body(message: Message, state: FSMContext) -> None:
@@ -100,63 +105,54 @@ async def campaign_body(message: Message, state: FSMContext) -> None:
         return
     body = (message.text or "").strip()
     if not body or len(body) > 100000:
-        await message.answer("متن کمپین خالی یا بیش از حد طولانی است.")
+        await message.answer("متن خالی یا بیش از حد طولانی است؛ دوباره بفرست.")
         return
     await state.update_data(body=body)
-    await state.set_state(CampaignWizard.html_body)
-    await message.answer("اگر نسخه HTML ایمیل را دارید ارسال کنید؛ در غیر این صورت /skip را بفرستید.")
+    await state.set_state(CampaignWizard.duration)
+    await message.answer("مرحله ۴ از ۵ — مدت زمان پخش ارسال را به دقیقه وارد کن. برای ارسال در اولین فرصت عدد ۰ را بفرست.")
 
+@router.message(CampaignWizard.duration)
+async def campaign_duration(message: Message, state: FSMContext) -> None:
+    try:
+        minutes = int((message.text or "").strip())
+        if minutes < 0 or minutes > 10080:
+            raise ValueError
+    except ValueError:
+        await message.answer("مدت زمان باید عددی بین ۰ تا ۱۰۰۸۰ دقیقه باشد.")
+        return
+    await state.update_data(duration_seconds=minutes * 60)
+    await state.set_state(CampaignWizard.count)
+    await message.answer("مرحله ۵ از ۵ — تعداد کل ایمیل‌هایی که می‌خواهی ارسال شوند را وارد کن:")
 
-@router.message(CampaignWizard.html_body)
-async def campaign_html_body(message: Message, state: FSMContext) -> None:
+@router.message(CampaignWizard.count)
+async def campaign_count(message: Message, state: FSMContext) -> None:
     if message.from_user is None or not await has_permission(message.from_user.id, "campaigns"):
         return
-    raw_html = (message.text or "").strip()
-    if raw_html.lower() == "/skip":
-        html_body = None
-    elif not raw_html or len(raw_html) > 100000:
-        await message.answer("HTML خالی یا بیش از حد طولانی است؛ HTML معتبر بفرستید یا /skip را انتخاب کنید.")
+    try:
+        count = int((message.text or "").strip())
+        if count < 1 or count > settings.max_recipients_per_campaign:
+            raise ValueError
+    except ValueError:
+        await message.answer(f"تعداد باید بین ۱ تا {settings.max_recipients_per_campaign} باشد.")
         return
-    else:
-        html_body = raw_html
-    await state.update_data(html_body=html_body)
-    await state.set_state(CampaignWizard.schedule)
-    await message.answer(
-        "زمان ارسال را وارد کنید:\\n"
-        "• برای ارسال پس از تأیید: now\\n"
-        "• برای زمان‌بندی: YYYY-MM-DD HH:MM\\n"
-        f"منطقه زمانی تنظیم‌شده: {settings.app_timezone}"
-    )
-
-
-@router.message(CampaignWizard.schedule)
-async def campaign_schedule(message: Message, state: FSMContext) -> None:
-    if message.from_user is None or not await has_permission(message.from_user.id, "campaigns"):
-        return
-    raw = (message.text or "").strip()
-    if raw.lower() == "/cancel":
-        await state.clear()
-        await message.answer("ساخت کمپین لغو شد.")
-        return
-    scheduled_at = None
-    if raw.lower() != "now":
-        try:
-            local_time = datetime.strptime(raw, "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo(settings.app_timezone))
-            scheduled_at = local_time.astimezone(timezone.utc)
-            if scheduled_at <= datetime.now(timezone.utc):
-                raise ValueError
-        except (ValueError, KeyError):
-            await message.answer("زمان نامعتبر است یا در گذشته قرار دارد. قالب صحیح: YYYY-MM-DD HH:MM")
-            return
     data = await state.get_data()
+    account_ids = data["selected_account_ids"]
     async with SessionLocal() as session:
-        campaign = Campaign(name=data["name"], account_id=data["account_id"],
-            subject=data["subject"], text_body=data["body"], html_body=data.get("html_body"), scheduled_at=scheduled_at,
-            status=CampaignStatus.DRAFT)
+        active = list((await session.scalars(select(EmailAccount).where(
+            EmailAccount.id.in_(account_ids), EmailAccount.active.is_(True)))).all())
+        if len(active) != len(account_ids):
+            await message.answer("یکی از حساب‌های انتخاب‌شده غیرفعال شده؛ ساخت کمپین را از ابتدا شروع کن.")
+            await state.clear()
+            return
+        campaign = Campaign(name=f"Campaign {datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}",
+            account_id=account_ids[0], selected_account_ids=account_ids, target_count=count,
+            duration_seconds=data["duration_seconds"], subject=data["subject"], text_body=data["body"],
+            html_body=None, scheduled_at=None, status=CampaignStatus.DRAFT)
         session.add(campaign)
         await session.flush()
         await write_audit(session, actor=message.from_user.id, action="campaign.draft_created",
-            target_type="campaign", target_id=str(campaign.id))
+            target_type="campaign", target_id=str(campaign.id),
+            details={"sender_accounts": account_ids, "target_count": count, "duration_seconds": data["duration_seconds"]})
         campaign_id = campaign.id
         await session.commit()
     await state.clear()
@@ -164,12 +160,7 @@ async def campaign_schedule(message: Message, state: FSMContext) -> None:
     kb.button(text="🔍 بررسی و پیش‌نمایش", callback_data=f"campaign:review:{campaign_id}")
     kb.button(text="🔙 بازگشت", callback_data="menu:campaigns")
     kb.adjust(1)
-    schedule_text = scheduled_at.astimezone(ZoneInfo(settings.app_timezone)).strftime("%Y-%m-%d %H:%M") if scheduled_at else "پس از تأیید"
-    await message.answer(
-        f"📝 پیش‌نویس کمپین #{campaign_id} ذخیره شد.\nموضوع: {escape(data['subject'])}\nزمان: {schedule_text}\n"
-        "برای بررسی تعداد گیرندگان واجد شرایط و مشاهده پیش‌نمایش، دکمه زیر را بزنید. هنوز ایمیلی ارسال نشده.",
-        reply_markup=kb.as_markup())
-
+    await message.answer(f"📝 پیش‌نویس کمپین #{campaign_id} ساخته شد. هنوز ایمیلی ارسال نشده.", reply_markup=kb.as_markup())
 
 @router.callback_query(F.data.startswith("campaign:review:"))
 async def review_campaign(query: CallbackQuery) -> None:
