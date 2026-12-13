@@ -48,8 +48,6 @@ async def open_section(query: CallbackQuery, state: FSMContext) -> None:
         allowed = await has_permission(query.from_user.id, "recipients")
     elif section == "reports":
         allowed = await has_permission(query.from_user.id, "reports")
-    elif section == "telegram_reporter":
-        allowed = query.from_user.id == settings.owner_telegram_id
     else:
         allowed = await is_admin(query.from_user.id)
     if not allowed:
