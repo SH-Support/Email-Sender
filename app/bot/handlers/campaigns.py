@@ -109,6 +109,8 @@ async def campaign_body(message: Message, state: FSMContext) -> None:
 
 @router.message(CampaignWizard.html_body)
 async def campaign_html_body(message: Message, state: FSMContext) -> None:
+    if message.from_user is None or not await has_permission(message.from_user.id, "campaigns"):
+        return
     raw_html = (message.text or "").strip()
     if raw_html.lower() == "/skip":
         html_body = None
@@ -129,7 +131,13 @@ async def campaign_html_body(message: Message, state: FSMContext) -> None:
 
 @router.message(CampaignWizard.schedule)
 async def campaign_schedule(message: Message, state: FSMContext) -> None:
+    if message.from_user is None or not await has_permission(message.from_user.id, "campaigns"):
+        return
     raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        await state.clear()
+        await message.answer("ساخت کمپین لغو شد.")
+        return
     scheduled_at = None
     if raw.lower() != "now":
         try:
