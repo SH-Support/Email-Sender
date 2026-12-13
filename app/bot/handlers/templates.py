@@ -246,9 +246,8 @@ async def toggle_visibility(query: CallbackQuery):
             return
         row.is_public = not row.is_public
         await session.commit()
+    await query.message.edit_text("✅ وضعیت انتشار قالب تغییر کرد. برای مشاهده نسخه به‌روز، از فهرست قالب‌ها آن را دوباره باز کنید.", reply_markup=_menu_keyboard())
     await query.answer("وضعیت انتشار تغییر کرد.")
-    query.data = f"template:view:{template_id}"
-    await view_template(query)
 
 
 @router.callback_query(F.data.startswith("template:delete:"))
