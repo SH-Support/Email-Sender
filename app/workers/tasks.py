@@ -57,7 +57,7 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 if delivery is None:
                     break
                 recipient = await session.get(Recipient, delivery.recipient_id)
-                if recipient is None or not recipient.consented or recipient.unsubscribed:
+                if recipient is None or not recipient.consented or recipient.unsubscribed or not recipient.consent_source:
                     delivery.status = "skipped"
                     delivery.error_code = "not_eligible"
                     await session.commit()
