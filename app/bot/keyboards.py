@@ -20,7 +20,7 @@ def main_menu() -> InlineKeyboardMarkup:
 def section_menu(section: str) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     actions = {
-        "accounts": [("➕ افزودن حساب SMTP", "account:add_smtp"), ("📋 فهرست حساب‌ها", "account:list")],
+        "accounts": [("➕ افزودن Gmail (Apps Script)", "account:add_smtp"), ("📋 فهرست حساب‌ها", "account:list")],
         "recipients": [
             ("➕ افزودن گیرنده", "recipient:add"),
             ("📋 فهرست گیرندگان", "recipient:list"),
