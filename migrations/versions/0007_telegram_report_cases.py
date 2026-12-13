@@ -12,7 +12,7 @@ def upgrade() -> None:
     op.create_table(
         "telegram_report_cases",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("reporter_telegram_id", sa.BigInteger(), nullable=False, index=True),
+        sa.Column("reporter_telegram_id", sa.BigInteger(), nullable=False),
         sa.Column("target", sa.String(length=255), nullable=False),
         sa.Column("violation_type", sa.String(length=300), nullable=False),
         sa.Column("occurrence_count", sa.Integer(), nullable=False),
