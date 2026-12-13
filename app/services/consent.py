@@ -8,6 +8,7 @@ async def eligible_recipients(session: AsyncSession, recipient_ids: list[int] | 
     statement = select(Recipient).where(
         Recipient.consented.is_(True),
         Recipient.unsubscribed.is_(False),
+        Recipient.consent_source.is_not(None),
     )
     if recipient_ids is not None:
         statement = statement.where(Recipient.id.in_(recipient_ids))
