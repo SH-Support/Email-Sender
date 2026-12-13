@@ -6,6 +6,7 @@ from app.bot.keyboards import main_menu, section_menu
 from app.core.config import settings
 from app.database.models import Campaign, EmailAccount, Recipient
 from app.database.session import SessionLocal
+from app.services.permissions import has_permission, is_admin
 
 router = Router()
 TITLES = {
@@ -21,13 +22,9 @@ TITLES = {
 }
 
 
-def is_owner(query: CallbackQuery) -> bool:
-    return bool(query.from_user and query.from_user.id == settings.owner_telegram_id)
-
-
 @router.callback_query(F.data == "menu:home")
 async def home(query: CallbackQuery) -> None:
-    if not is_owner(query):
+    if not await is_admin(query.from_user.id):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     await query.message.edit_text("✉️ <b>Mail Commander</b>\nمدیریت سامانه ارسال ایمیل", reply_markup=main_menu(), parse_mode="HTML")
@@ -36,11 +33,21 @@ async def home(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("menu:"))
 async def open_section(query: CallbackQuery) -> None:
-    if not is_owner(query):
-        await query.answer("دسترسی مجاز نیست", show_alert=True)
-        return
     section = query.data.split(":", 1)[1]
     if section == "home":
+        return
+    if section in {"accounts", "security", "settings"}:
+        allowed = query.from_user.id == settings.owner_telegram_id
+    elif section in {"campaigns", "templates"}:
+        allowed = await has_permission(query.from_user.id, "campaigns")
+    elif section == "recipients":
+        allowed = await has_permission(query.from_user.id, "recipients")
+    elif section == "reports":
+        allowed = await has_permission(query.from_user.id, "reports")
+    else:
+        allowed = await is_admin(query.from_user.id)
+    if not allowed:
+        await query.answer("برای این بخش مجوز ندارید.", show_alert=True)
         return
     if section == "dashboard":
         async with SessionLocal() as session:
