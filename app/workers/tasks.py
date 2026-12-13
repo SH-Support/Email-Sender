@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 import json
 from sqlalchemy import select, func, or_, exists
 from redis.asyncio import Redis
-from aiosmtplib.errors import SMTPException, SMTPResponseException
+from aiosmtplib.errors import SMTPConnectError, SMTPException, SMTPResponseException
 from app.core.config import settings
 from app.core.security import decrypt_secret
 from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient
@@ -91,15 +91,21 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     delivery.status = "failed"
                     await session.commit()
                     counts["failed"] += 1
-                except (SMTPException, TimeoutError, OSError) as exc:
+                except SMTPConnectError as exc:
                     delivery.error_code = type(exc).__name__
                     if delivery.attempts < 3:
                         delivery.status = "queued"
                         await session.commit()
-                        raise RetryableDeliveryError("Temporary network failure.") from exc
+                        raise RetryableDeliveryError("SMTP connection could not be established.") from exc
                     delivery.status = "failed"
                     await session.commit()
                     counts["failed"] += 1
+                except (SMTPException, TimeoutError, OSError) as exc:
+                    # The SMTP server may have accepted the message before the connection failed.
+                    # Mark uncertain instead of retrying and risking a duplicate.
+                    delivery.status = "uncertain"
+                    delivery.error_code = f"delivery_uncertain_{type(exc).__name__}"
+                    await session.commit()
                 except Exception as exc:
                     delivery.status = "failed"
                     delivery.error_code = type(exc).__name__
