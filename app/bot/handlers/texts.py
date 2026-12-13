@@ -4,6 +4,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy import select
+from html import escape
 
 from app.core.config import settings
 from app.database.models import BotText
@@ -25,13 +26,36 @@ DEFAULT_TEXTS = {
     "security": ("توضیح امنیت", "🛡 <b>امنیت و مدیران</b>\n\nمدیریت دسترسی‌ها و گزارش فعالیت."),
 }
 
+DEFAULT_BUTTONS = {
+    "menu:dashboard": "📊 داشبورد",
+    "menu:accounts": "📮 حساب‌های ایمیل",
+    "menu:recipients": "👥 گیرندگان",
+    "menu:campaigns": "📨 کمپین‌ها",
+    "menu:templates": "🗂 قالب‌ها",
+    "menu:reports": "📈 گزارش‌ها",
+    "menu:settings": "⚙️ تنظیمات ربات",
+    "menu:help": "❓ راهنما",
+    "textedit:list": "📝 مدیریت متن‌ها",
+    "settings:limits": "⏱ محدودیت‌های ارسال",
+    "settings:timezone": "🌍 منطقه زمانی",
+    "security:admins": "👤 مدیریت مدیران",
+    "menu:home": "🔙 بازگشت به منوی اصلی",
+}
+
 class TextEditor(StatesGroup):
     waiting_value = State()
+
+async def get_button_text(callback: str, default: str) -> str:
+    async with SessionLocal() as session:
+        row = await session.scalar(select(BotText).where(BotText.key == f"button:{callback}"))
+        return row.value if row else default
 
 def _menu():
     kb = InlineKeyboardBuilder()
     for key, (label, _) in DEFAULT_TEXTS.items():
         kb.button(text=label, callback_data=f"textedit:pick:{key}")
+    for callback, label in DEFAULT_BUTTONS.items():
+        kb.button(text=f"🔘 {label}", callback_data=f"textedit:button:{callback}")
     kb.button(text="🔙 بازگشت", callback_data="menu:home")
     kb.adjust(1)
     return kb.as_markup()
@@ -72,7 +96,22 @@ async def pick_text(query: CallbackQuery):
         return
     value = await get_bot_text(key)
     label = DEFAULT_TEXTS[key][0]
-    await query.message.edit_text(f"📝 <b>{label}</b>\n\n<pre>{value[:3000]}</pre>", reply_markup=_actions(key), parse_mode="HTML")
+    await query.message.edit_text(f"📝 <b>{label}</b>\n\n<pre>{escape(value[:3000])}</pre>", reply_markup=_actions(key), parse_mode="HTML")
+    await query.answer()
+
+@router.callback_query(F.data.startswith("textedit:button:"))
+async def pick_button(query: CallbackQuery, state: FSMContext):
+    if query.from_user.id != settings.owner_telegram_id:
+        await query.answer("فقط مالک دسترسی دارد.", show_alert=True)
+        return
+    callback = query.data.removeprefix("textedit:button:")
+    if callback not in DEFAULT_BUTTONS:
+        await query.answer("دکمه پیدا نشد.", show_alert=True)
+        return
+    current = await get_button_text(callback, DEFAULT_BUTTONS[callback])
+    await state.set_state(TextEditor.waiting_value)
+    await state.update_data(text_key=f"button:{callback}")
+    await query.message.answer(f"نام جدید دکمه «{current}» را بفرست. برای لغو /cancel را بفرست.")
     await query.answer()
 
 @router.callback_query(F.data.startswith("textedit:edit:"))
@@ -107,7 +146,7 @@ async def save_text(message: Message, state: FSMContext):
         return
     data = await state.get_data()
     key = data.get("text_key")
-    if key not in DEFAULT_TEXTS:
+    if not (key in DEFAULT_TEXTS or (isinstance(key, str) and key.startswith("button:") and key[7:] in DEFAULT_BUTTONS)):
         await state.clear()
         await message.answer("کلید متن معتبر نیست.")
         return
@@ -119,7 +158,10 @@ async def save_text(message: Message, state: FSMContext):
             session.add(BotText(key=key, value=value))
         await session.commit()
     await state.clear()
-    await message.answer("✅ متن با موفقیت ذخیره شد. از این پس نسخه جدید استفاده می‌شود.", reply_markup=_actions(key))
+    if key.startswith("button:"):
+        await message.answer("✅ نام دکمه ذخیره شد.", reply_markup=_menu())
+    else:
+        await message.answer("✅ متن با موفقیت ذخیره شد. از این پس نسخه جدید استفاده می‌شود.", reply_markup=_actions(key))
 
 @router.callback_query(F.data.startswith("textedit:reset:"))
 async def reset_text(query: CallbackQuery):
@@ -127,7 +169,7 @@ async def reset_text(query: CallbackQuery):
         await query.answer("فقط مالک دسترسی دارد.", show_alert=True)
         return
     key = query.data.rsplit(":", 1)[-1]
-    if key not in DEFAULT_TEXTS:
+    if key not in DEFAULT_TEXTS and not (key.startswith("button:") and key[7:] in DEFAULT_BUTTONS):
         await query.answer("متن پیدا نشد.", show_alert=True)
         return
     async with SessionLocal() as session:
@@ -135,5 +177,8 @@ async def reset_text(query: CallbackQuery):
         if row:
             await session.delete(row)
             await session.commit()
-    await query.message.edit_text(f"♻️ متن «{DEFAULT_TEXTS[key][0]}» به حالت پیش‌فرض برگشت.", reply_markup=_actions(key))
+    if key.startswith("button:"):
+        await query.message.edit_text("♻️ نام دکمه به حالت پیش‌فرض برگشت.", reply_markup=_menu())
+    else:
+        await query.message.edit_text(f"♻️ متن «{DEFAULT_TEXTS[key][0]}» به حالت پیش‌فرض برگشت.", reply_markup=_actions(key))
     await query.answer()
