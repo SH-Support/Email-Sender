@@ -40,34 +40,42 @@ async def receive_email(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(email=email)
     await state.set_state(AddRecipient.consent)
-    await message.answer("منبع رضایت این گیرنده را بنویسید (مثلاً فرم ثبت‌نام سایت یا درخواست کتبی). بدون ثبت منبع، گیرنده اضافه نمی‌شود.")
+    await message.answer("آیا این گیرنده صراحتاً دریافت ایمیل را پذیرفته است؟ فقط «بله» یا «خیر» را بفرست؛ نیازی به نوشتن دلیل یا منبع نیست.")
 
 @router.message(AddRecipient.consent)
 async def receive_consent(message: Message, state: FSMContext) -> None:
     if message.from_user is None or not await has_permission(message.from_user.id, "recipients"):
         return
-    source = (message.text or "").strip()
-    if len(source) < 3:
-        await message.answer("منبع رضایت باید مشخص باشد. دوباره بنویسید.")
+    answer = (message.text or "").strip().lower()
+    if answer not in {"بله", "آره", "yes", "y", "خیر", "نه", "no", "n"}:
+        await message.answer("فقط «بله» یا «خیر» را بفرست.")
         return
     data = await state.get_data()
+    if answer in {"خیر", "نه", "no", "n"}:
+        await state.clear()
+        await message.answer("این گیرنده ثبت نشد؛ برای ارسال ایمیل باید رضایت دریافت داشته باشد.")
+        return
     async with SessionLocal() as session:
         recipient = await session.scalar(select(Recipient).where(Recipient.email == data["email"]))
+        if recipient is not None and recipient.unsubscribed:
+            await state.clear()
+            await message.answer("این گیرنده قبلاً لغو اشتراک کرده و دوباره فعال نمی‌شود.")
+            return
         if recipient is None:
             recipient = Recipient(email=data["email"], consented=True, unsubscribed=False,
-                consent_source=source[:200], consented_at=datetime.now(timezone.utc),
+                consent_source="admin_confirmed_opt_in", consented_at=datetime.now(timezone.utc),
                 unsubscribe_token=secrets.token_urlsafe(32))
             session.add(recipient)
         else:
             recipient.consented = True
             recipient.unsubscribed = False
-            recipient.consent_source = source[:200]
+            recipient.consent_source = "admin_confirmed_opt_in"
             recipient.consented_at = datetime.now(timezone.utc)
-        await write_audit(session, actor=message.from_user.id, action="recipient.consent_recorded",
+        await write_audit(session, actor=message.from_user.id, action="recipient.opt_in_confirmed",
             target_type="recipient", target_id=data["email"])
         await session.commit()
     await state.clear()
-    await message.answer(f"✅ گیرنده {data['email']} با ثبت منبع رضایت ذخیره شد.", reply_markup=section_menu("recipients"))
+    await message.answer(f"✅ گیرنده {data['email']} ثبت شد.", reply_markup=section_menu("recipients"))
 
 @router.callback_query(F.data == "recipient:list")
 async def list_recipients(query: CallbackQuery) -> None:
