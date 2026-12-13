@@ -69,10 +69,13 @@ class RecipientGroupMember(Base):
 class EmailTemplate(Base):
     __tablename__ = "email_templates"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(120), unique=True)
+    name: Mapped[str] = mapped_column(String(120), index=True)
     subject: Mapped[str] = mapped_column(String(998))
     html_body: Mapped[str | None] = mapped_column(Text, nullable=True)
     text_body: Mapped[str] = mapped_column(Text)
+    owner_telegram_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    is_public: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class Campaign(Base):
