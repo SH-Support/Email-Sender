@@ -13,7 +13,7 @@ from app.bot.styled_keyboard import InlineKeyboardBuilder
 from sqlalchemy import select, func
 from app.bot.keyboards import section_menu
 from app.core.config import settings
-from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient
+from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient, EmailTemplate
 from app.database.session import SessionLocal
 from app.services.audit import write_audit
 from app.workers.tasks import send_campaign
@@ -50,6 +50,32 @@ async def _account_keyboard(state: FSMContext, accounts: list[EmailAccount]):
     kb.button(text="🏠 منوی اصلی", callback_data="menu:home")
     kb.adjust(1)
     return kb.as_markup()
+
+@router.callback_query(F.data.startswith("campaign:template:"))
+async def start_campaign_from_template(query: CallbackQuery, state: FSMContext) -> None:
+    if not await has_permission(query.from_user.id, "campaigns"):
+        await query.answer("دسترسی مجاز نیست", show_alert=True)
+        return
+    try:
+        template_id = int(query.data.rsplit(":", 1)[1])
+    except ValueError:
+        await query.answer("قالب نامعتبر است.", show_alert=True)
+        return
+    async with SessionLocal() as session:
+        template = await session.get(EmailTemplate, template_id)
+        if template is None or not (template.is_system or template.is_public or template.owner_telegram_id == query.from_user.id):
+            await query.answer("قالب پیدا نشد یا خصوصی است.", show_alert=True)
+            return
+        template_name, subject, body = template.name, template.subject, template.text_body
+        accounts = list((await session.scalars(select(EmailAccount).where(EmailAccount.active.is_(True)).order_by(EmailAccount.id))).all())
+    if not accounts:
+        await query.answer("ابتدا حداقل یک حساب ایمیل فعال متصل کنید.", show_alert=True)
+        return
+    await state.clear()
+    await state.update_data(selected_account_ids=[], selected_recipient_ids=[], selected_template_id=template_id, template_name=template_name, subject=subject, body=body)
+    await state.set_state(CampaignWizard.recipients)
+    await query.message.answer(f"قالب «{template_name}» انتخاب شد.\nمرحله ۱ — حساب یا حساب‌های فرستنده را انتخاب کنید:", reply_markup=await _account_keyboard(state, accounts))
+    await query.answer()
 
 @router.callback_query(F.data == "campaign:create")
 async def start_campaign(query: CallbackQuery, state: FSMContext) -> None:
@@ -205,9 +231,18 @@ async def campaign_new_consent(query: CallbackQuery, state: FSMContext):
 async def campaign_recipients_done(query: CallbackQuery, state: FSMContext):
     if not (await state.get_data()).get("selected_recipient_ids"):
         await query.answer("حداقل یک گیرنده انتخاب کن.", show_alert=True); return
-    await state.set_state(CampaignWizard.subject)
-    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
-    await query.message.answer("مرحله ۳ — موضوع ایمیل را وارد کن:", reply_markup=kb.as_markup())
+    data = await state.get_data()
+    if data.get("selected_template_id"):
+        await state.set_state(CampaignWizard.duration)
+        kb = InlineKeyboardBuilder()
+        kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients")
+        kb.button(text="🏠 منوی اصلی", callback_data="menu:home")
+        kb.adjust(2)
+        await query.message.answer(f"قالب «{data.get('template_name', '')}» و گیرنده‌ها انتخاب شدند.\nمرحله ۳ — مدت زمان پخش را به دقیقه وارد کنید؛ برای ارسال فوری عدد ۰:", reply_markup=kb.as_markup())
+    else:
+        await state.set_state(CampaignWizard.subject)
+        kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+        await query.message.answer("مرحله ۳ — موضوع ایمیل را وارد کن:", reply_markup=kb.as_markup())
     await query.answer()
 
 @router.callback_query(F.data == "campaign:back_recipients")
