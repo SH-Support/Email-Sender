@@ -3,16 +3,20 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.redis import RedisStorage
 from redis.asyncio import Redis
+
 from app.bot.handlers.start import router as start_router
 from app.bot.handlers.menu import router as menu_router
 from app.bot.handlers.recipients import router as recipients_router
+from app.bot.handlers.accounts import router as accounts_router
 from app.core.config import settings
+
 
 async def main() -> None:
     logging.basicConfig(level=settings.log_level)
     bot = Bot(token=settings.bot_token.get_secret_value())
     redis = Redis.from_url(settings.redis_url)
     dispatcher = Dispatcher(storage=RedisStorage(redis=redis))
+    dispatcher.include_router(accounts_router)
     dispatcher.include_router(recipients_router)
     dispatcher.include_router(menu_router)
     dispatcher.include_router(start_router)
@@ -21,6 +25,7 @@ async def main() -> None:
     finally:
         await bot.session.close()
         await redis.aclose()
+
 
 if __name__ == "__main__":
     asyncio.run(main())
