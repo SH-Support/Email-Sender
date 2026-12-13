@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import StrEnum
-from sqlalchemy import BigInteger, Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, func, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database.base import Base
 
@@ -80,6 +80,9 @@ class Campaign(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(160))
     account_id: Mapped[int] = mapped_column(ForeignKey("email_accounts.id"))
+    selected_account_ids: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    target_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
     subject: Mapped[str] = mapped_column(String(998))
     html_body: Mapped[str | None] = mapped_column(Text, nullable=True)
     text_body: Mapped[str] = mapped_column(Text)
@@ -95,6 +98,8 @@ class Delivery(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), index=True)
     recipient_id: Mapped[int] = mapped_column(ForeignKey("recipients.id"), index=True)
+    sender_account_id: Mapped[int | None] = mapped_column(ForeignKey("email_accounts.id"), nullable=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="queued")
     provider_message_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
