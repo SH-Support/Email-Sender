@@ -1,20 +1,34 @@
 from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from app.bot.handlers.texts import get_button_text
 
 
-def main_menu() -> InlineKeyboardMarkup:
+async def main_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="📊 داشبورد", callback_data="menu:dashboard")
-    kb.button(text="📮 حساب‌های ایمیل", callback_data="menu:accounts")
-    kb.button(text="👥 گیرندگان", callback_data="menu:recipients")
-    kb.button(text="📨 کمپین‌ها", callback_data="menu:campaigns")
-    kb.button(text="🗂 قالب‌ها", callback_data="menu:templates")
-    kb.button(text="📈 گزارش‌ها", callback_data="menu:reports")
-    kb.button(text="⚙️ تنظیمات ارسال", callback_data="menu:settings")
-    kb.button(text="🛡 امنیت و مدیران", callback_data="menu:security")
-    kb.button(text="❓ راهنما", callback_data="menu:help")
-    kb.button(text="📝 مدیریت متن‌ها", callback_data="textedit:list")
-    kb.adjust(2, 2, 2, 2, 1, 1)
+    items = [
+        ("menu:dashboard", "📊 داشبورد"), ("menu:accounts", "📮 حساب‌های ایمیل"),
+        ("menu:recipients", "👥 گیرندگان"), ("menu:campaigns", "📨 کمپین‌ها"),
+        ("menu:templates", "🗂 قالب‌ها"), ("menu:reports", "📈 گزارش‌ها"),
+        ("menu:settings", "⚙️ تنظیمات ربات"), ("menu:help", "❓ راهنما"),
+        ("textedit:list", "📝 مدیریت متن‌ها"),
+    ]
+    for callback, default in items:
+        kb.button(text=await get_button_text(callback, default), callback_data=callback)
+    kb.adjust(2, 2, 2, 2, 1)
+    return kb.as_markup()
+
+
+async def settings_menu() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    items = [
+        ("settings:limits", "⏱ محدودیت‌های ارسال"),
+        ("settings:timezone", "🌍 منطقه زمانی"),
+        ("security:admins", "👤 مدیریت مدیران"),
+    ]
+    for callback, default in items:
+        kb.button(text=await get_button_text(callback, default), callback_data=callback)
+    kb.button(text=await get_button_text("menu:home", "🔙 بازگشت به منوی اصلی"), callback_data="menu:home")
+    kb.adjust(1)
     return kb.as_markup()
 
 
