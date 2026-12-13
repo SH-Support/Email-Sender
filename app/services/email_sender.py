@@ -59,7 +59,7 @@ async def send_via_apps_script(
 ) -> str:
     if not unsubscribe_url.startswith("https://"):
         raise ValueError("A public HTTPS unsubscribe URL is required before campaign delivery.")
-    payload = {"key": secret, "to": recipient_email, "subject": subject, "body": text_body}
+    payload = {"key": secret, "to": recipient_email, "subject": subject if subject else "\u200B", "body": text_body}
     async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
         response = await client.post(script_url, json=payload)
         response.raise_for_status()
