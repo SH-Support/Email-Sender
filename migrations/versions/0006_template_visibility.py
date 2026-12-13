@@ -14,7 +14,7 @@ def upgrade() -> None:
     op.add_column("email_templates", sa.Column("owner_telegram_id", sa.BigInteger(), nullable=True))
     op.add_column("email_templates", sa.Column("is_public", sa.Boolean(), nullable=False, server_default=sa.false()))
     op.add_column("email_templates", sa.Column("is_system", sa.Boolean(), nullable=False, server_default=sa.false()))
-    op.create_index("ix_email_templates_owner_telegram_id", "email_templates", ["owner_telegram_id"])
+    op.create_index("ix_email_templates_name", "email_templates", ["name"])\n    op.create_index("ix_email_templates_owner_telegram_id", "email_templates", ["owner_telegram_id"])
     op.create_index("ix_email_templates_is_public", "email_templates", ["is_public"])
     # Preserve templates already present as shared, built-in templates.
     op.execute("UPDATE email_templates SET is_public = TRUE, is_system = TRUE WHERE owner_telegram_id IS NULL")
@@ -22,7 +22,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("ix_email_templates_is_public", table_name="email_templates")
-    op.drop_index("ix_email_templates_owner_telegram_id", table_name="email_templates")
+    op.drop_index("ix_email_templates_owner_telegram_id", table_name="email_templates")\n    op.drop_index("ix_email_templates_name", table_name="email_templates")
     op.drop_column("email_templates", "is_system")
     op.drop_column("email_templates", "is_public")
     op.drop_column("email_templates", "owner_telegram_id")
