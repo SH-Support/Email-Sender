@@ -24,6 +24,7 @@ class CampaignWizard(StatesGroup):
     name = State()
     subject = State()
     body = State()
+    html_body = State()
     schedule = State()
 
 
@@ -102,11 +103,26 @@ async def campaign_body(message: Message, state: FSMContext) -> None:
         await message.answer("متن کمپین خالی یا بیش از حد طولانی است.")
         return
     await state.update_data(body=body)
+    await state.set_state(CampaignWizard.html_body)
+    await message.answer("اگر نسخه HTML ایمیل را دارید ارسال کنید؛ در غیر این صورت /skip را بفرستید.")
+
+
+@router.message(CampaignWizard.html_body)
+async def campaign_html_body(message: Message, state: FSMContext) -> None:
+    raw_html = (message.text or "").strip()
+    if raw_html.lower() == "/skip":
+        html_body = None
+    elif not raw_html or len(raw_html) > 100000:
+        await message.answer("HTML خالی یا بیش از حد طولانی است؛ HTML معتبر بفرستید یا /skip را انتخاب کنید.")
+        return
+    else:
+        html_body = raw_html
+    await state.update_data(html_body=html_body)
     await state.set_state(CampaignWizard.schedule)
     await message.answer(
-        "زمان ارسال را وارد کنید:\n"
-        "• برای ارسال پس از تأیید: now\n"
-        "• برای زمان‌بندی: YYYY-MM-DD HH:MM\n"
+        "زمان ارسال را وارد کنید:\\n"
+        "• برای ارسال پس از تأیید: now\\n"
+        "• برای زمان‌بندی: YYYY-MM-DD HH:MM\\n"
         f"منطقه زمانی تنظیم‌شده: {settings.app_timezone}"
     )
 
@@ -127,7 +143,7 @@ async def campaign_schedule(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     async with SessionLocal() as session:
         campaign = Campaign(name=data["name"], account_id=data["account_id"],
-            subject=data["subject"], text_body=data["body"], scheduled_at=scheduled_at,
+            subject=data["subject"], text_body=data["body"], html_body=data.get("html_body"), scheduled_at=scheduled_at,
             status=CampaignStatus.DRAFT)
         session.add(campaign)
         await session.flush()
