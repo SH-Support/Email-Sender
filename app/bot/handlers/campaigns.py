@@ -241,8 +241,8 @@ async def campaign_recipients_done(query: CallbackQuery, state: FSMContext):
         await query.message.answer(f"قالب «{data.get('template_name', '')}» و گیرنده‌ها انتخاب شدند.\nمرحله ۳ — مدت زمان پخش را به دقیقه وارد کنید؛ برای ارسال فوری عدد ۰:", reply_markup=kb.as_markup())
     else:
         await state.set_state(CampaignWizard.subject)
-        kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
-        await query.message.answer("مرحله ۳ — موضوع ایمیل را وارد کن:", reply_markup=kb.as_markup())
+        kb = InlineKeyboardBuilder(); kb.button(text="▫️ بدون موضوع", callback_data="campaign:subject_skip"); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+        await query.message.answer("مرحله ۳ — موضوع ایمیل را وارد کن یا برای خالی گذاشتن، «بدون موضوع» را بزن:", reply_markup=kb.as_markup())
     await query.answer()
 
 @router.callback_query(F.data == "campaign:back_recipients")
@@ -268,15 +268,26 @@ async def campaign_back_senders(query: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data == "campaign:back_subject")
 async def campaign_back_subject(query: CallbackQuery, state: FSMContext):
     await state.set_state(CampaignWizard.subject)
-    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
-    await query.message.answer("موضوع ایمیل را دوباره وارد کن:", reply_markup=kb.as_markup())
+    kb = InlineKeyboardBuilder(); kb.button(text="▫️ بدون موضوع", callback_data="campaign:subject_skip"); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await query.message.answer("موضوع ایمیل را وارد کن یا برای خالی گذاشتن، «بدون موضوع» را بزن:", reply_markup=kb.as_markup())
+    await query.answer()
+
+@router.callback_query(F.data == "campaign:subject_skip")
+async def campaign_subject_skip(query: CallbackQuery, state: FSMContext) -> None:
+    if not await has_permission(query.from_user.id, "campaigns"):
+        await query.answer("دسترسی مجاز نیست", show_alert=True)
+        return
+    await state.update_data(subject="")
+    await state.set_state(CampaignWizard.body)
+    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به موضوع", callback_data="campaign:back_subject"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await query.message.answer("مرحله ۴ — متن ایمیل را بفرست:", reply_markup=kb.as_markup())
     await query.answer()
 
 @router.message(CampaignWizard.subject)
 async def campaign_subject(message: Message, state: FSMContext) -> None:
     subject = (message.text or "").strip()
-    if not subject or len(subject) > 998:
-        await message.answer("موضوع خالی یا بیش از حد طولانی است؛ دوباره بفرست.")
+    if len(subject) > 998:
+        await message.answer("موضوع بیش از حد طولانی است؛ دوباره بفرست.")
         return
     await state.update_data(subject=subject)
     await state.set_state(CampaignWizard.body)
@@ -389,7 +400,7 @@ async def review_campaign(query: CallbackQuery) -> None:
     body = (
         f"🔍 <b>بررسی کمپین #{campaign.id}</b>\n\n"
         f"نام: {escape(campaign.name)}\nفرستنده‌ها: {escape(', '.join(a.sender_email for a in accounts))}\n"
-        f"موضوع: {escape(campaign.subject)}\nگیرندگان انتخاب‌شده: <b>{eligible_recipients}</b> | کل ایمیل‌های ارسالی: <b>{campaign.target_count or 0}</b>\n"
+        f"موضوع: {escape(campaign.subject) or 'بدون موضوع'}\nگیرندگان انتخاب‌شده: <b>{eligible_recipients}</b> | کل ایمیل‌های ارسالی: <b>{campaign.target_count or 0}</b>\n"
         f"مدت پخش: {campaign.duration_seconds // 60} دقیقه\nزمان: {schedule}\nوضعیت: {campaign.status.value}\n\n"
         f"<pre>{preview}</pre>\n\n"
         "تأیید نهایی، تعداد تعیین‌شده را فقط برای گیرندگان دارای رضایت معتبر و لغو‌اشتراک‌نکرده در صف قرار می‌دهد."
