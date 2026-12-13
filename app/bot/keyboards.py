@@ -8,12 +8,12 @@ async def main_menu() -> InlineKeyboardMarkup:
     items = [
         ("menu:dashboard", "📊 داشبورد"), ("menu:accounts", "📮 حساب‌های ایمیل"),
         ("menu:recipients", "👥 گیرندگان"), ("menu:campaigns", "📨 کمپین‌ها"),
-        ("menu:templates", "🗂 قالب‌ها"), ("menu:reports", "📈 گزارش‌ها"),
+        ("menu:templates", "🗂 قالب‌ها"), ("menu:reports", "📈 گزارش‌ها"), ("menu:telegram_reporter", "🚩 Telegram Reporter"),
         ("menu:settings", "⚙️ تنظیمات ربات"), ("menu:help", "❓ راهنما"),
     ]
     for callback, default in items:
         kb.button(text=await get_button_text(callback, default), callback_data=callback)
-    kb.adjust(2, 2, 2, 2, 1)
+    kb.adjust(2, 2, 2, 2, 1, 1)
     return kb.as_markup()
 
 
@@ -45,7 +45,7 @@ def section_menu(section: str) -> InlineKeyboardMarkup:
         ],
         "campaigns": [("➕ ساخت کمپین", "campaign:create"), ("📋 کمپین‌ها", "campaign:list")],
         "templates": [("📚 قالب‌های آماده", "template:ready"), ("➕ ساخت قالب شخصی", "template:add"), ("🗃 قالب‌های من", "template:mine"), ("🌐 قالب‌های عمومی", "template:public")],
-        "reports": [("📊 آمار ارسال", "report:summary"), ("🧾 گزارش خطاها", "report:errors")],
+        "reports": [("📊 آمار ارسال", "report:summary"), ("🧾 گزارش خطاها", "report:errors")],\n        "telegram_reporter": [("➕ ثبت پرونده تخلف", "telegram_report:create"), ("📋 پرونده‌های ثبت‌شده", "telegram_report:list")],
         "settings": [("⏱ محدودیت ارسال", "settings:limits"), ("🌍 منطقه زمانی", "settings:timezone")],
         "security": [("👤 مدیران", "security:admins"), ("📜 گزارش فعالیت", "security:audit")],
         "dashboard": [("🔄 بروزرسانی", "menu:dashboard")],
