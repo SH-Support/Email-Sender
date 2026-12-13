@@ -79,7 +79,8 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 permitted = await reserve_send_slot(redis, account_id=account.id,
                     per_hour=settings.default_max_per_hour, per_day=settings.default_max_per_day)
                 if not permitted:
-                    wait_seconds = seconds_until_quota_reset(
+                    wait_seconds = await seconds_until_quota_reset(
+                        redis, account_id=account.id,
                         per_hour=settings.default_max_per_hour,
                         per_day=settings.default_max_per_day,
                     )
