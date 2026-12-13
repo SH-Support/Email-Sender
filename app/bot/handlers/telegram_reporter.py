@@ -128,15 +128,4 @@ async def list_reports(query: CallbackQuery) -> None:
         )
     await query.message.answer(body)
     await query.answer()
-
-
-@router.message(F.text == "/cancel")
-async def cancel_report(message: Message, state: FSMContext) -> None:
-    if await state.get_state() in {
-        TelegramReportWizard.target.state,
-        TelegramReportWizard.violation.state,
-        TelegramReportWizard.occurrence_count.state,
-        TelegramReportWizard.details.state,
-    }:
-        await state.clear()
-        await message.answer("ثبت پرونده لغو شد.")
+\n
