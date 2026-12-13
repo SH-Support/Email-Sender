@@ -15,6 +15,7 @@ from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount
 from app.database.session import SessionLocal
 from app.services.audit import write_audit
 from app.workers.tasks import send_campaign
+from app.services.permissions import has_permission
 
 router = Router()
 
@@ -28,7 +29,7 @@ class CampaignWizard(StatesGroup):
 
 @router.callback_query(F.data == "campaign:create")
 async def start_campaign(query: CallbackQuery, state: FSMContext) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     async with SessionLocal() as session:
@@ -50,7 +51,7 @@ async def start_campaign(query: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("campaign:account:"))
 async def choose_account(query: CallbackQuery, state: FSMContext) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     try:
@@ -94,7 +95,7 @@ async def campaign_subject(message: Message, state: FSMContext) -> None:
 
 @router.message(CampaignWizard.body)
 async def campaign_body(message: Message, state: FSMContext) -> None:
-    if message.from_user is None or message.from_user.id != settings.owner_telegram_id:
+    if message.from_user is None or not await has_permission(message.from_user.id, "campaigns"):
         return
     body = (message.text or "").strip()
     if not body or len(body) > 100000:
@@ -148,7 +149,7 @@ async def campaign_schedule(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("campaign:review:"))
 async def review_campaign(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     campaign_id = int(query.data.rsplit(":", 1)[1])
@@ -181,7 +182,7 @@ async def review_campaign(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("campaign:approve:"))
 async def approve_campaign(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     if not settings.public_base_url:
@@ -239,7 +240,7 @@ async def approve_campaign(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "campaign:list")
 async def list_campaigns(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     async with SessionLocal() as session:
@@ -265,7 +266,7 @@ async def list_campaigns(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("campaign:stats:"))
 async def campaign_stats(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     campaign_id = int(query.data.rsplit(":", 1)[1])
@@ -303,7 +304,7 @@ async def campaign_stats(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("campaign:pause:"))
 async def pause_campaign(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     campaign_id = int(query.data.rsplit(":", 1)[1])
@@ -321,7 +322,7 @@ async def pause_campaign(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("campaign:resume:"))
 async def resume_campaign(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     campaign_id = int(query.data.rsplit(":", 1)[1])
@@ -349,7 +350,7 @@ async def resume_campaign(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("campaign:cancel:"))
 async def cancel_campaign_action(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     campaign_id = int(query.data.rsplit(":", 1)[1])
