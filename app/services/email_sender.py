@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
+import httpx
 import aiosmtplib
 
 
@@ -45,3 +46,29 @@ async def send_message(
         timeout=timeout,
     )
     return message["Message-ID"]
+
+
+async def send_via_apps_script(
+    *,
+    script_url: str,
+    secret: str,
+    recipient_email: str,
+    subject: str,
+    text_body: str,
+    unsubscribe_url: str,
+    timeout: float = 35.0,
+) -> str:
+    if not unsubscribe_url.startswith("https://"):
+        raise ValueError("A public HTTPS unsubscribe URL is required before campaign delivery.")
+    body = f"{text_body}\n\nلغو عضویت: {unsubscribe_url}"
+    payload = {"key": secret, "to": recipient_email, "subject": subject, "body": body}
+    async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
+        response = await client.post(script_url, json=payload)
+        response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise RuntimeError("Google Apps Script returned a non-JSON response.") from exc
+        if not result.get("success"):
+            raise RuntimeError(str(result.get("error") or "Google Apps Script did not confirm delivery."))
+        return f"apps-script-{make_msgid()}"
