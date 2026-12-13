@@ -17,7 +17,7 @@ async def main() -> int:
         ("celery-worker", [
             sys.executable, "-m", "celery",
             "-A", "app.workers.celery_app:celery_app",
-            "worker", "--loglevel=INFO",
+            "worker", "--loglevel=INFO", "--pool=solo",
         ]),
         ("celery-beat", [
             sys.executable, "-m", "celery",
