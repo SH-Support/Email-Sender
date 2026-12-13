@@ -81,6 +81,7 @@ class Campaign(Base):
     name: Mapped[str] = mapped_column(String(160))
     account_id: Mapped[int] = mapped_column(ForeignKey("email_accounts.id"))
     selected_account_ids: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    selected_recipient_ids: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
     target_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
     subject: Mapped[str] = mapped_column(String(998))
