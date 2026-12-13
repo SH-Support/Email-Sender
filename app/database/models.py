@@ -131,15 +131,3 @@ class BotText(Base):
     key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     value: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
-
-
-class TelegramReportCase(Base):
-    __tablename__ = "telegram_report_cases"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    reporter_telegram_id: Mapped[int] = mapped_column(BigInteger, index=True)
-    target: Mapped[str] = mapped_column(String(255))
-    violation_type: Mapped[str] = mapped_column(String(300))
-    occurrence_count: Mapped[int] = mapped_column(Integer)
-    details: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(30), default="draft")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
