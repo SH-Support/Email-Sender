@@ -43,10 +43,11 @@ def _menu_keyboard():
 
 
 async def _seed_builtins(session) -> None:
-    exists = await session.scalar(select(EmailTemplate.id).where(EmailTemplate.is_system.is_(True)).limit(1))
-    if exists:
-        return
     for name, subject, body in BUILTIN_TEMPLATES:
+        exists = await session.scalar(select(EmailTemplate.id).where(
+            EmailTemplate.is_system.is_(True), EmailTemplate.name == name).limit(1))
+        if exists:
+            continue
         session.add(EmailTemplate(name=name, subject=subject, text_body=body,
             owner_telegram_id=None, is_public=True, is_system=True))
 
@@ -64,12 +65,11 @@ async def _show_list(query: CallbackQuery, user_id: int, mode: str) -> None:
         else:
             await _seed_builtins(session)
             await session.commit()
+            visibility_filter = EmailTemplate.is_system.is_(True) if mode == "ready" else EmailTemplate.is_public.is_(True)
             rows = list((await session.scalars(select(EmailTemplate).where(
-                (EmailTemplate.is_system.is_(True)) | (EmailTemplate.is_public.is_(True))
-            ).order_by(EmailTemplate.is_system.desc(), EmailTemplate.id.desc()).limit(40))).all())
-            heading = "📚 قالب‌های آماده و منتشرشده" if mode == "ready" else "🌐 قالب‌های عمومی کاربران"
-            if mode == "public":
-                rows = [r for r in rows if r.is_public and not r.is_system]
+                visibility_filter
+            ).order_by(EmailTemplate.id.desc()).limit(40))).all())
+            heading = "⭐ قالب‌های آماده" if mode == "ready" else "🌐 قالب‌های عمومی کاربران"
     kb = InlineKeyboardBuilder()
     for row in rows:
         marker = "🌐" if row.is_public else "🔒"
