@@ -4,13 +4,13 @@ Telegram-first email campaign manager built with Python 3.11+, aiogram 3, Postgr
 
 ## Implemented
 
-- Owner-only Persian Telegram management menu and dashboard counts.
+- Persian Telegram management menu, dashboard counts and global wizard cancellation.
 - PostgreSQL models and Alembic initial migration.
 - SMTP account wizard with connection/authentication check, re-test and disable actions; SMTP credentials are Fernet-encrypted at rest. The password message is deleted from Telegram on a best-effort basis.
 - Manual recipient registration requiring a consent source.
 - CSV import requires explicit consent=true and a consent source; unsubscribed records are not reactivated by CSV import. CSV export is available.
 - Email template creation and listing.
-- Campaign draft wizard, preview, eligible-recipient count, explicit owner approval, immediate send or one-time scheduled send; campaign progress, pause, resume and cancel controls.
+- Campaign draft wizard with plain-text and optional HTML body, preview, eligible-recipient count, explicit authorized-manager approval, immediate send or one-time scheduled send; campaign progress, pause, resume and cancel controls.
 - Celery worker with queued deliveries, duplicate-prevention keys, per-account hourly/daily app limits, retry handling, and conservative handling of interrupted in-flight messages to avoid automatic duplicate sends.
 - Public unsubscribe page and RFC 8058 one-click unsubscribe headers. Campaign approval is blocked until PUBLIC_BASE_URL is configured with HTTPS.
 - Role-based admins (campaign manager, recipient manager, report viewer) and audit events for key recipient, account, campaign and admin actions.
