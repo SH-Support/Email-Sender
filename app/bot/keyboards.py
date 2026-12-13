@@ -13,7 +13,8 @@ def main_menu() -> InlineKeyboardMarkup:
     kb.button(text="⚙️ تنظیمات ارسال", callback_data="menu:settings")
     kb.button(text="🛡 امنیت و مدیران", callback_data="menu:security")
     kb.button(text="❓ راهنما", callback_data="menu:help")
-    kb.adjust(2, 2, 2, 2, 1)
+    kb.button(text="📝 مدیریت متن‌ها", callback_data="textedit:list")
+    kb.adjust(2, 2, 2, 2, 1, 1)
     return kb.as_markup()
 
 
