@@ -148,7 +148,13 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     delivery.error_code = f"delivery_uncertain_{type(exc).__name__}"
                     delivery.error_detail = str(exc)[:2000]
                     await session.commit()
-                except Exception as exc:\n                    logger.exception(\n                        "Delivery failed: campaign_id=%s delivery_id=%s provider=%s error=%s",\n                        campaign_id, delivery.id, account.provider, str(exc),\n                    )\n                    delivery.status = "failed"\n                    delivery.error_code = type(exc).__name__
+                except Exception as exc:
+                    logger.exception(
+                        "Delivery failed: campaign_id=%s delivery_id=%s provider=%s error=%s",
+                        campaign_id, delivery.id, account.provider, str(exc),
+                    )
+                    delivery.status = "failed"
+                    delivery.error_code = type(exc).__name__
                     delivery.error_detail = str(exc)[:2000]
                     await session.commit()
                     counts["failed"] += 1
