@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import datetime, timezone, timedelta
 import json
 from sqlalchemy import select, func, or_, exists
@@ -9,11 +10,15 @@ from app.core.security import decrypt_secret
 from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient
 from app.database.session import SessionLocal
 from app.services.email_sender import SMTPSettings, send_message, send_via_apps_script
-from app.services.rate_limit import allow_send
+from app.services.rate_limit import allow_send, record_send_success
 from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
+
 
 class RetryableDeliveryError(Exception):
     pass
+
 
 async def _process_campaign(campaign_id: int) -> dict[str, int]:
     if not settings.public_base_url:
@@ -93,6 +98,13 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     delivery.provider_message_id = result
                     delivery.error_code = None
                     await session.commit()
+                    # Count only after the provider confirms delivery and the DB records it as sent.
+                    try:
+                        await record_send_success(redis, account_id=account.id,
+                            per_hour=settings.default_max_per_hour,
+                            per_day=settings.default_max_per_day)
+                    except Exception:
+                        logger.exception("Could not update successful-send quota for account %s", account.id)
                     counts["sent"] += 1
                 except SMTPResponseException as exc:
                     delivery.error_code = f"smtp_{getattr(exc, 'code', 'error')}"
@@ -133,6 +145,7 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
     finally:
         await redis.aclose()
 
+
 async def _dispatch_due_campaigns() -> int:
     now = datetime.now(timezone.utc)
     stale_before = now - timedelta(minutes=2)
@@ -170,9 +183,11 @@ async def _dispatch_due_campaigns() -> int:
             pass
     return dispatched
 
+
 @celery_app.task(name="mail_commander.healthcheck")
 def healthcheck() -> dict[str, str]:
     return {"status": "ok", "component": "worker"}
+
 
 @celery_app.task(bind=True, name="mail_commander.send_campaign", max_retries=None)
 def send_campaign(self, campaign_id: int) -> dict[str, int]:
@@ -180,6 +195,7 @@ def send_campaign(self, campaign_id: int) -> dict[str, int]:
         return asyncio.run(_process_campaign(campaign_id))
     except RetryableDeliveryError as exc:
         raise self.retry(exc=exc, countdown=300)
+
 
 @celery_app.task(name="mail_commander.dispatch_due_campaigns")
 def dispatch_due_campaigns() -> int:
