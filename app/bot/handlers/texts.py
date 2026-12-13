@@ -51,14 +51,28 @@ async def get_button_text(callback: str, default: str) -> str:
         return row.value if row else default
 
 def _menu():
+    """Top-level editor menu: keep button labels and message texts separate."""
     kb = InlineKeyboardBuilder()
-    for key, (label, _) in DEFAULT_TEXTS.items():
-        kb.button(text=label, callback_data=f"textedit:pick:{key}")
-    for callback, label in DEFAULT_BUTTONS.items():
-        kb.button(text=f"🔘 {label}", callback_data=f"textedit:button:{callback}")
-    kb.button(text="🔙 بازگشت", callback_data="menu:home")
+    kb.button(text="🔘 مدیریت دکمه‌ها", callback_data="textedit:category:buttons")
+    kb.button(text="📝 مدیریت متن‌ها", callback_data="textedit:category:texts")
+    kb.button(text="🔙 بازگشت به تنظیمات", callback_data="menu:settings")
     kb.adjust(1)
     return kb.as_markup()
+
+
+def _category_menu(category: str):
+    kb = InlineKeyboardBuilder()
+    if category == "texts":
+        for key, (label, _) in DEFAULT_TEXTS.items():
+            kb.button(text=label, callback_data=f"textedit:pick:{key}")
+        title = "📝 <b>مدیریت متن‌ها</b>\\nمتن موردنظر را انتخاب کن:"
+    else:
+        for callback, label in DEFAULT_BUTTONS.items():
+            kb.button(text=label, callback_data=f"textedit:button:{callback}")
+        title = "🔘 <b>مدیریت دکمه‌ها</b>\\nدکمه موردنظر را برای تغییر نام انتخاب کن:"
+    kb.button(text="🔙 بازگشت", callback_data="textedit:list")
+    kb.adjust(1)
+    return title, kb.as_markup()
 
 def _actions(key: str):
     kb = InlineKeyboardBuilder()
@@ -82,7 +96,22 @@ async def list_texts(query: CallbackQuery, state: FSMContext):
         await query.answer("فقط مالک دسترسی دارد.", show_alert=True)
         return
     await state.clear()
-    await query.message.edit_text("📝 <b>مدیریت متن‌های ربات</b>\nمتنی را برای مشاهده یا ویرایش انتخاب کنید:", reply_markup=_menu(), parse_mode="HTML")
+    await query.message.edit_text("⚙️ <b>ویرایش محتوای ربات</b>\\nیکی از بخش‌های زیر را انتخاب کن:", reply_markup=_menu(), parse_mode="HTML")
+    await query.answer()
+
+
+@router.callback_query(F.data.startswith("textedit:category:"))
+async def list_category(query: CallbackQuery, state: FSMContext):
+    if query.from_user.id != settings.owner_telegram_id:
+        await query.answer("فقط مالک دسترسی دارد.", show_alert=True)
+        return
+    category = query.data.rsplit(":", 1)[-1]
+    if category not in {"buttons", "texts"}:
+        await query.answer("بخش نامعتبر است.", show_alert=True)
+        return
+    await state.clear()
+    title, keyboard = _category_menu(category)
+    await query.message.edit_text(title, reply_markup=keyboard, parse_mode="HTML")
     await query.answer()
 
 @router.callback_query(F.data.startswith("textedit:pick:"))
