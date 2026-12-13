@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.database.models import Recipient
 from app.database.session import SessionLocal
 from app.services.audit import write_audit
+from app.services.permissions import has_permission
 
 router = Router()
 
@@ -23,7 +24,7 @@ class AddRecipient(StatesGroup):
 
 @router.callback_query(F.data == "recipient:add")
 async def begin_add(query: CallbackQuery, state: FSMContext) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "recipients"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     await state.set_state(AddRecipient.email)
@@ -43,7 +44,7 @@ async def receive_email(message: Message, state: FSMContext) -> None:
 
 @router.message(AddRecipient.consent)
 async def receive_consent(message: Message, state: FSMContext) -> None:
-    if message.from_user is None or message.from_user.id != settings.owner_telegram_id:
+    if message.from_user is None or not await has_permission(message.from_user.id, "recipients"):
         return
     source = (message.text or "").strip()
     if len(source) < 3:
@@ -70,7 +71,7 @@ async def receive_consent(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "recipient:list")
 async def list_recipients(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "recipients"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     async with SessionLocal() as session:
@@ -85,7 +86,7 @@ async def list_recipients(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "recipient:import")
 async def begin_import(query: CallbackQuery, state: FSMContext) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "recipients"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     await state.set_state(AddRecipient.csv_upload)
@@ -144,7 +145,7 @@ async def import_csv(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "recipient:export")
 async def export_csv(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "recipients"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     async with SessionLocal() as session:
