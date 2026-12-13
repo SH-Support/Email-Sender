@@ -10,14 +10,16 @@ from app.core.security import decrypt_secret
 from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient
 from app.database.session import SessionLocal
 from app.services.email_sender import SMTPSettings, send_message, send_via_apps_script
-from app.services.rate_limit import allow_send, record_send_success
+from app.services.rate_limit import reserve_send_slot, seconds_until_quota_reset
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 
 class RetryableDeliveryError(Exception):
-    pass
+    def __init__(self, message: str, *, countdown: int = 300):
+        super().__init__(message)
+        self.countdown = max(1, countdown)
 
 
 async def _process_campaign(campaign_id: int) -> dict[str, int]:
@@ -74,10 +76,17 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     smtp = SMTPSettings(host=account.smtp_host or "", port=account.smtp_port or 587,
                         username=credentials["username"], password=credentials["password"],
                         use_starttls=account.use_starttls, use_ssl=account.use_ssl)
-                permitted = await allow_send(redis, account_id=account.id,
+                permitted = await reserve_send_slot(redis, account_id=account.id,
                     per_hour=settings.default_max_per_hour, per_day=settings.default_max_per_day)
                 if not permitted:
-                    raise RetryableDeliveryError("Configured send quota reached.")
+                    wait_seconds = seconds_until_quota_reset(
+                        per_hour=settings.default_max_per_hour,
+                        per_day=settings.default_max_per_day,
+                    )
+                    raise RetryableDeliveryError(
+                        "Configured send quota reached; delivery remains queued.",
+                        countdown=wait_seconds,
+                    )
                 delivery.status = "sending"
                 delivery.attempts += 1
                 delivery.attempted_at = datetime.now(timezone.utc)
@@ -98,16 +107,10 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     delivery.provider_message_id = result
                     delivery.error_code = None
                     await session.commit()
-                    # Count only after the provider confirms delivery and the DB records it as sent.
-                    try:
-                        await record_send_success(redis, account_id=account.id,
-                            per_hour=settings.default_max_per_hour,
-                            per_day=settings.default_max_per_day)
-                    except Exception:
-                        logger.exception("Could not update successful-send quota for account %s", account.id)
                     counts["sent"] += 1
                 except SMTPResponseException as exc:
                     delivery.error_code = f"smtp_{getattr(exc, 'code', 'error')}"
+                    delivery.error_detail = str(exc)[:2000]
                     if getattr(exc, "code", 500) < 500 and delivery.attempts < 3:
                         delivery.status = "queued"
                         await session.commit()
@@ -117,6 +120,7 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     counts["failed"] += 1
                 except SMTPConnectError as exc:
                     delivery.error_code = type(exc).__name__
+                    delivery.error_detail = str(exc)[:2000]
                     if delivery.attempts < 3:
                         delivery.status = "queued"
                         await session.commit()
@@ -127,10 +131,12 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 except (SMTPException, TimeoutError, OSError) as exc:
                     delivery.status = "uncertain"
                     delivery.error_code = f"delivery_uncertain_{type(exc).__name__}"
+                    delivery.error_detail = str(exc)[:2000]
                     await session.commit()
                 except Exception as exc:
                     delivery.status = "failed"
                     delivery.error_code = type(exc).__name__
+                    delivery.error_detail = str(exc)[:2000]
                     await session.commit()
                     counts["failed"] += 1
         async with SessionLocal() as session:
@@ -194,7 +200,7 @@ def send_campaign(self, campaign_id: int) -> dict[str, int]:
     try:
         return asyncio.run(_process_campaign(campaign_id))
     except RetryableDeliveryError as exc:
-        raise self.retry(exc=exc, countdown=300)
+        raise self.retry(exc=exc, countdown=exc.countdown)
 
 
 @celery_app.task(name="mail_commander.dispatch_due_campaigns")
