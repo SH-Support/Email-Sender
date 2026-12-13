@@ -1,8 +1,8 @@
 from aiogram import Router, F
 from aiogram.types import CallbackQuery
+from app.bot.styled_keyboard import GROUPS, BUTTON_CHOICES, load_button_styles, save_button_style, InlineKeyboardBuilder
 
 from app.core.config import settings
-from app.bot.keyboards import settings_menu
 from app.bot.keyboards import settings_menu
 
 router = Router()
@@ -68,7 +68,7 @@ async def button_styles_home(query: CallbackQuery) -> None:
     kb.button(text="🔙 بازگشت به تنظیمات", callback_data="menu:settings")
     kb.adjust(1)
     await query.message.edit_text(
-        "🎨 <b>مدیریت رنگ دکمه‌های شیشه‌ای</b>\\n\\n"
+        "🎨 <b>مدیریت رنگ دکمه‌های شیشه‌ای</b>\n\\n"
         "می‌توانی برای هر گروه یک رنگ پیش‌فرض تعیین کنی و برای دکمه‌های خاص، رنگ مستقل بگذاری. "
         "رنگ اختصاصی هر دکمه بر رنگ گروه اولویت دارد.",
         reply_markup=kb.as_markup(), parse_mode="HTML")
@@ -129,7 +129,6 @@ async def set_group_style(query: CallbackQuery) -> None:
     _, _, key, style = query.data.split(":")
     try: await save_button_style("group", key, style)
     except ValueError: await query.answer("تنظیم نامعتبر است.", show_alert=True); return
-    await query.answer("رنگ گروه ذخیره شد. از این پس روی دکمه‌های جدید اعمال می‌شود.", show_alert=True)
     await button_style_groups(query)
 
 @router.callback_query(F.data.startswith("btnstyle:setb:"))
@@ -139,7 +138,6 @@ async def set_individual_style(query: CallbackQuery) -> None:
     _, _, key, style = query.data.split(":")
     try: await save_button_style("button", key, style)
     except ValueError: await query.answer("تنظیم نامعتبر است.", show_alert=True); return
-    await query.answer("رنگ اختصاصی دکمه ذخیره شد.", show_alert=True)
     await button_style_buttons(query)
 
 @router.callback_query(F.data.startswith("btnstyle:inherit:"))
@@ -149,7 +147,6 @@ async def inherit_group_style(query: CallbackQuery) -> None:
     key = query.data.removeprefix("btnstyle:inherit:")
     try: await save_button_style("button", key, None)
     except ValueError: await query.answer("دکمه نامعتبر است.", show_alert=True); return
-    await query.answer("رنگ گروه برای این دکمه فعال شد.", show_alert=True)
     await button_style_buttons(query)
 
 @router.callback_query(F.data == "btnstyle:reset")
@@ -163,5 +160,4 @@ async def reset_button_styles(query: CallbackQuery) -> None:
         await session.execute(delete(BotText).where(BotText.key.like("button_style:%")))
         await session.commit()
     await load_button_styles()
-    await query.answer("همه رنگ‌ها به حالت پیش‌فرض برگشتند.", show_alert=True)
     await button_styles_home(query)
