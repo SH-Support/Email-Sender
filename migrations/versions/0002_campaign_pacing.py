@@ -22,8 +22,9 @@ def upgrade() -> None:
         op.add_column("deliveries", sa.Column("sender_account_id", sa.Integer(), nullable=True))
     if "scheduled_for" not in delivery_cols:
         op.add_column("deliveries", sa.Column("scheduled_for", sa.DateTime(timezone=True), nullable=True))
-    fk_names = {fk.get("name") for fk in inspector.get_foreign_keys("deliveries")}
-    if "fk_deliveries_sender_account_id_email_accounts" not in fk_names:
+    sender_fk_exists = any("sender_account_id" in (fk.get("constrained_columns") or [])
+        for fk in inspector.get_foreign_keys("deliveries"))
+    if not sender_fk_exists:
         op.create_foreign_key("fk_deliveries_sender_account_id_email_accounts", "deliveries", "email_accounts", ["sender_account_id"], ["id"])
 
 def downgrade() -> None:
