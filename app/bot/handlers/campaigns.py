@@ -1,4 +1,7 @@
 from datetime import datetime, timezone
+from html import escape
+from zoneinfo import ZoneInfo
+
 from aiogram import Router, F
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -20,6 +23,7 @@ class CampaignWizard(StatesGroup):
     name = State()
     subject = State()
     body = State()
+    schedule = State()
 
 
 @router.callback_query(F.data == "campaign:create")
@@ -96,10 +100,34 @@ async def campaign_body(message: Message, state: FSMContext) -> None:
     if not body or len(body) > 100000:
         await message.answer("متن کمپین خالی یا بیش از حد طولانی است.")
         return
+    await state.update_data(body=body)
+    await state.set_state(CampaignWizard.schedule)
+    await message.answer(
+        "زمان ارسال را وارد کنید:\n"
+        "• برای ارسال پس از تأیید: now\n"
+        "• برای زمان‌بندی: YYYY-MM-DD HH:MM\n"
+        f"منطقه زمانی تنظیم‌شده: {settings.app_timezone}"
+    )
+
+
+@router.message(CampaignWizard.schedule)
+async def campaign_schedule(message: Message, state: FSMContext) -> None:
+    raw = (message.text or "").strip()
+    scheduled_at = None
+    if raw.lower() != "now":
+        try:
+            local_time = datetime.strptime(raw, "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo(settings.app_timezone))
+            scheduled_at = local_time.astimezone(timezone.utc)
+            if scheduled_at <= datetime.now(timezone.utc):
+                raise ValueError
+        except (ValueError, KeyError):
+            await message.answer("زمان نامعتبر است یا در گذشته قرار دارد. قالب صحیح: YYYY-MM-DD HH:MM")
+            return
     data = await state.get_data()
     async with SessionLocal() as session:
         campaign = Campaign(name=data["name"], account_id=data["account_id"],
-            subject=data["subject"], text_body=body, status=CampaignStatus.DRAFT)
+            subject=data["subject"], text_body=data["body"], scheduled_at=scheduled_at,
+            status=CampaignStatus.DRAFT)
         session.add(campaign)
         await session.flush()
         await write_audit(session, actor=message.from_user.id, action="campaign.draft_created",
@@ -111,8 +139,9 @@ async def campaign_body(message: Message, state: FSMContext) -> None:
     kb.button(text="🔍 بررسی و پیش‌نمایش", callback_data=f"campaign:review:{campaign_id}")
     kb.button(text="🔙 بازگشت", callback_data="menu:campaigns")
     kb.adjust(1)
+    schedule_text = scheduled_at.astimezone(ZoneInfo(settings.app_timezone)).strftime("%Y-%m-%d %H:%M") if scheduled_at else "پس از تأیید"
     await message.answer(
-        f"📝 پیش‌نویس کمپین #{campaign_id} ذخیره شد.\nموضوع: {data['subject']}\n"
+        f"📝 پیش‌نویس کمپین #{campaign_id} ذخیره شد.\nموضوع: {escape(data['subject'])}\nزمان: {schedule_text}\n"
         "برای بررسی تعداد گیرندگان واجد شرایط و مشاهده پیش‌نمایش، دکمه زیر را بزنید. هنوز ایمیلی ارسال نشده.",
         reply_markup=kb.as_markup())
 
@@ -131,18 +160,19 @@ async def review_campaign(query: CallbackQuery) -> None:
         account = await session.get(EmailAccount, campaign.account_id)
         count = await session.scalar(select(func.count()).select_from(Recipient).where(
             Recipient.consented.is_(True), Recipient.unsubscribed.is_(False)))
-    preview = campaign.text_body[:700]
+    preview = escape(campaign.text_body[:700])
+    schedule = campaign.scheduled_at.astimezone(ZoneInfo(settings.app_timezone)).strftime("%Y-%m-%d %H:%M") if campaign.scheduled_at else "بلافاصله پس از تأیید"
     body = (
         f"🔍 <b>بررسی کمپین #{campaign.id}</b>\n\n"
-        f"نام: {campaign.name}\nفرستنده: {account.sender_email if account else 'ناموجود'}\n"
-        f"موضوع: {campaign.subject}\nگیرندگان واجد شرایط: <b>{count or 0}</b>\n"
-        f"وضعیت: {campaign.status.value}\n\n"
+        f"نام: {escape(campaign.name)}\nفرستنده: {escape(account.sender_email if account else 'ناموجود')}\n"
+        f"موضوع: {escape(campaign.subject)}\nگیرندگان واجد شرایط: <b>{count or 0}</b>\n"
+        f"زمان: {schedule}\nوضعیت: {campaign.status.value}\n\n"
         f"<pre>{preview}</pre>\n\n"
         "تأیید نهایی، ارسال واقعی به تمام گیرندگان دارای رضایت معتبر را در صف قرار می‌دهد."
     )
     kb = InlineKeyboardBuilder()
     if campaign.status == CampaignStatus.DRAFT:
-        kb.button(text="✅ تأیید نهایی و شروع ارسال", callback_data=f"campaign:approve:{campaign.id}")
+        kb.button(text="✅ تأیید نهایی و زمان‌بندی ارسال", callback_data=f"campaign:approve:{campaign.id}")
     kb.button(text="🔙 بازگشت", callback_data="menu:campaigns")
     kb.adjust(1)
     await query.message.answer(body, reply_markup=kb.as_markup(), parse_mode="HTML")
@@ -158,6 +188,8 @@ async def approve_campaign(query: CallbackQuery) -> None:
         await query.answer("ابتدا PUBLIC_BASE_URL با HTTPS را تنظیم کنید.", show_alert=True)
         return
     campaign_id = int(query.data.rsplit(":", 1)[1])
+    scheduled_for_later = False
+    recipient_count = 0
     async with SessionLocal() as session:
         campaign = await session.get(Campaign, campaign_id)
         if campaign is None or campaign.status != CampaignStatus.DRAFT:
@@ -169,35 +201,39 @@ async def approve_campaign(query: CallbackQuery) -> None:
             return
         recipients = list((await session.scalars(select(Recipient).where(
             Recipient.consented.is_(True), Recipient.unsubscribed.is_(False)).order_by(Recipient.id))).all())
+        recipient_count = len(recipients)
         if not recipients:
             await query.answer("گیرنده واجد شرایطی وجود ندارد.", show_alert=True)
             return
-        if len(recipients) > settings.max_recipients_per_campaign:
+        if recipient_count > settings.max_recipients_per_campaign:
             await query.answer(f"تعداد گیرندگان از سقف {settings.max_recipients_per_campaign} بیشتر است.", show_alert=True)
             return
         for recipient in recipients:
-            session.add(Delivery(
-                campaign_id=campaign.id, recipient_id=recipient.id, status="queued",
-                idempotency_key=f"{campaign.id}:{recipient.id}",
-            ))
-        campaign.status = CampaignStatus.RUNNING
+            session.add(Delivery(campaign_id=campaign.id, recipient_id=recipient.id,
+                status="queued", idempotency_key=f"{campaign.id}:{recipient.id}"))
         campaign.approved_by = query.from_user.id
         campaign.approved_at = datetime.now(timezone.utc)
+        scheduled_for_later = bool(campaign.scheduled_at and campaign.scheduled_at > datetime.now(timezone.utc))
+        campaign.status = CampaignStatus.SCHEDULED if scheduled_for_later else CampaignStatus.RUNNING
         await write_audit(session, actor=query.from_user.id, action="campaign.approved",
             target_type="campaign", target_id=str(campaign.id),
-            details={"recipient_count": len(recipients)})
+            details={"recipient_count": recipient_count, "scheduled": scheduled_for_later})
         await session.commit()
-    try:
-        send_campaign.delay(campaign_id)
-    except Exception:
-        async with SessionLocal() as session:
-            campaign = await session.get(Campaign, campaign_id)
-            if campaign:
-                campaign.status = CampaignStatus.FAILED
-                await session.commit()
-        await query.answer("صف ارسال در دسترس نیست؛ کمپین متوقف شد.", show_alert=True)
-        return
-    await query.message.answer(f"🚀 کمپین #{campaign_id} تأیید شد و {len(recipients)} ایمیل در صف ارسال قرار گرفت.")
+    if not scheduled_for_later:
+        try:
+            send_campaign.delay(campaign_id)
+        except Exception:
+            async with SessionLocal() as session:
+                campaign = await session.get(Campaign, campaign_id)
+                if campaign:
+                    campaign.status = CampaignStatus.FAILED
+                    await session.commit()
+            await query.answer("صف ارسال در دسترس نیست؛ کمپین متوقف شد.", show_alert=True)
+            return
+    await query.message.answer(
+        f"✅ کمپین #{campaign_id} تأیید شد.\nگیرندگان: {recipient_count}\n"
+        + ("⏰ برای زمان تعیین‌شده برنامه‌ریزی شد." if scheduled_for_later else "🚀 ارسال در صف قرار گرفت.")
+    )
     await query.answer("کمپین تأیید شد.")
 
 
@@ -212,7 +248,7 @@ async def list_campaigns(query: CallbackQuery) -> None:
         body = "هنوز کمپینی ثبت نشده است."
     else:
         body = "📨 <b>آخرین کمپین‌ها</b>\n\n" + "\n".join(
-            f"#{row.id} · {row.name} · {row.status.value}" for row in rows)
+            f"#{row.id} · {escape(row.name)} · {row.status.value}" for row in rows)
     await query.message.edit_text(body, reply_markup=section_menu("campaigns"), parse_mode="HTML")
     await query.answer()
 
