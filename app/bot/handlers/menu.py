@@ -30,7 +30,7 @@ async def home(query: CallbackQuery, state: FSMContext) -> None:
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     await state.clear()
-    await query.message.edit_text("✉️ <b>Mail Commander</b>\nمدیریت سامانه ارسال ایمیل", reply_markup=main_menu(), parse_mode="HTML")
+    await query.message.edit_text(await get_bot_text("home"), reply_markup=main_menu(), parse_mode="HTML")
     await query.answer()
 
 
@@ -58,14 +58,15 @@ async def open_section(query: CallbackQuery, state: FSMContext) -> None:
             accounts = await session.scalar(select(func.count()).select_from(EmailAccount))
             recipients = await session.scalar(select(func.count()).select_from(Recipient))
             campaigns = await session.scalar(select(func.count()).select_from(Campaign))
+        dashboard_intro = await get_bot_text("dashboard")
         body = (
-            "📊 <b>داشبورد</b>\n\n"
+            dashboard_intro + "\n\n"
             f"📮 حساب‌ها: <b>{accounts or 0}</b>\n"
             f"👥 گیرندگان: <b>{recipients or 0}</b>\n"
             f"📨 کمپین‌ها: <b>{campaigns or 0}</b>\n\n"
             "ارسال فقط برای گیرندگان دارای رضایت معتبر و پس از تأیید صریح کمپین مجاز است."
         )
     else:
-        body = TITLES.get(section, "بخش موردنظر") + "\n\nاز گزینه‌های زیر استفاده کنید."
+        body = await get_bot_text(section) or (TITLES.get(section, "بخش موردنظر") + "\n\nاز گزینه‌های زیر استفاده کنید.")
     await query.message.edit_text(body, reply_markup=section_menu(section), parse_mode="HTML")
     await query.answer()
