@@ -36,10 +36,9 @@ async def send_message(
     message["Message-ID"] = make_msgid()
     message["List-Unsubscribe"] = f"<{unsubscribe_url}>"
     message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-    message.set_content(f"{text_body}\n\nلغو عضویت: {unsubscribe_url}")
+    message.set_content(text_body)
     if html_body:
-        safe_url = unsubscribe_url.replace("&", "&amp;").replace('"', "&quot;")
-        message.add_alternative(html_body + f'<hr><p><a href="{safe_url}">لغو عضویت</a></p>', subtype="html")
+        message.add_alternative(html_body, subtype="html")
     await aiosmtplib.send(
         message, hostname=config.host, port=config.port, username=config.username,
         password=config.password, start_tls=config.use_starttls, use_tls=config.use_ssl,
@@ -60,8 +59,7 @@ async def send_via_apps_script(
 ) -> str:
     if not unsubscribe_url.startswith("https://"):
         raise ValueError("A public HTTPS unsubscribe URL is required before campaign delivery.")
-    body = f"{text_body}\n\nلغو عضویت: {unsubscribe_url}"
-    payload = {"key": secret, "to": recipient_email, "subject": subject, "body": body}
+    payload = {"key": secret, "to": recipient_email, "subject": subject, "body": text_body}
     async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
         response = await client.post(script_url, json=payload)
         response.raise_for_status()
