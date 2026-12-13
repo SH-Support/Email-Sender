@@ -6,6 +6,7 @@ import secrets
 from email_validator import EmailNotValidError, validate_email
 from aiogram import Router, F
 from aiogram.fsm.context import FSMContext
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -20,6 +21,14 @@ from app.services.permissions import has_permission
 
 router = Router()
 logger = logging.getLogger(__name__)
+
+
+async def _safe_edit_reply_markup(message, reply_markup) -> None:
+    try:
+        await message.edit_reply_markup(reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            raise
 
 class CampaignWizard(StatesGroup):
     subject = State()
@@ -83,7 +92,7 @@ async def toggle_campaign_account(query: CallbackQuery, state: FSMContext) -> No
     else:
         selected.add(account_id)
     await state.update_data(selected_account_ids=sorted(selected))
-    await query.message.edit_reply_markup(reply_markup=await _account_keyboard(state, accounts))
+    await _safe_edit_reply_markup(query.message, await _account_keyboard(state, accounts))
     await query.answer("انتخاب به‌روزرسانی شد.")
 
 @router.callback_query(F.data == "campaign:accounts_done")
@@ -131,7 +140,7 @@ async def campaign_toggle_recipient(query: CallbackQuery, state: FSMContext):
     ids = set(data.get("selected_recipient_ids", []))
     ids.remove(rid) if rid in ids else ids.add(rid)
     await state.update_data(selected_recipient_ids=sorted(ids))
-    await query.message.edit_reply_markup(reply_markup=await _recipient_keyboard(state, rows))
+    await _safe_edit_reply_markup(query.message, await _recipient_keyboard(state, rows))
     await query.answer()
 
 @router.callback_query(F.data == "campaign:radd")
@@ -290,8 +299,12 @@ async def campaign_count(message: Message, state: FSMContext) -> None:
         await message.answer(f"تعداد باید بین ۱ تا {settings.max_recipients_per_campaign} باشد.")
         return
     data = await state.get_data()
-    account_ids = data["selected_account_ids"]
-    recipient_ids = data.get("selected_recipient_ids", [])
+    account_ids = data.get("selected_account_ids") or []
+    recipient_ids = data.get("selected_recipient_ids") or []
+    if not account_ids:
+        await message.answer("حساب فرستنده‌ای انتخاب نشده است؛ ساخت کمپین را از ابتدا شروع کن.")
+        await state.clear()
+        return
     if not recipient_ids:
         await message.answer("گیرنده‌ای انتخاب نشده است."); await state.clear(); return
     async with SessionLocal() as session:
