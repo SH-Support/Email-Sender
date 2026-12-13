@@ -14,9 +14,7 @@ async def start_handler(message: Message) -> None:
         await message.answer("⛔ دسترسی مجاز نیست.")
         return
     await message.answer(
-        "✉️ <b>Mail Commander</b>\n\n"
-        "به مرکز مدیریت خوش آمدید. از منوی زیر بخش موردنظر را انتخاب کنید.\n"
-        "ارسال کمپین فقط برای گیرندگان دارای رضایت و پس از تأیید صریح مالک/مدیر مجاز انجام می‌شود.",
-        reply_markup=main_menu(),
+        await get_bot_text("welcome"),
+        reply_markup=await main_menu(),
         parse_mode="HTML",
     )
