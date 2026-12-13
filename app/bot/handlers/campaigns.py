@@ -36,6 +36,7 @@ async def _account_keyboard(state: FSMContext, accounts: list[EmailAccount]):
         kb.button(text=f"{mark} {account.label} · {account.sender_email}", callback_data=f"campaign:toggle:{account.id}")
     kb.button(text="ادامه ➡️", callback_data="campaign:accounts_done")
     kb.button(text="🔙 بازگشت", callback_data="menu:campaigns")
+    kb.button(text="🏠 منوی اصلی", callback_data="menu:home")
     kb.adjust(1)
     return kb.as_markup()
 
@@ -226,7 +227,20 @@ async def campaign_subject(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(subject=subject)
     await state.set_state(CampaignWizard.body)
-    await message.answer("مرحله ۳ از ۵ — متن ایمیل را بفرست. برای لغو /cancel را بفرست.")
+    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await message.answer("مرحله ۴ — متن ایمیل را بفرست:", reply_markup=kb.as_markup())
+
+@router.callback_query(F.data == "campaign:back_body")
+async def campaign_back_body(query: CallbackQuery, state: FSMContext):
+    await state.set_state(CampaignWizard.body)
+    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به موضوع", callback_data="campaign:back_subject"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await query.message.answer("متن ایمیل را دوباره وارد کن:", reply_markup=kb.as_markup()); await query.answer()
+
+@router.callback_query(F.data == "campaign:back_duration")
+async def campaign_back_duration(query: CallbackQuery, state: FSMContext):
+    await state.set_state(CampaignWizard.duration)
+    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به متن", callback_data="campaign:back_body"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await query.message.answer("مدت زمان پخش را به دقیقه وارد کن:", reply_markup=kb.as_markup()); await query.answer()
 
 @router.message(CampaignWizard.body)
 async def campaign_body(message: Message, state: FSMContext) -> None:
@@ -238,7 +252,8 @@ async def campaign_body(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(body=body)
     await state.set_state(CampaignWizard.duration)
-    await message.answer("مرحله ۴ از ۵ — مدت زمان پخش ارسال را به دقیقه وارد کن. برای ارسال در اولین فرصت عدد ۰ را بفرست.")
+    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به متن", callback_data="campaign:back_body"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await message.answer("مرحله ۵ — مدت زمان پخش را به دقیقه وارد کن؛ برای ارسال فوری عدد ۰:", reply_markup=kb.as_markup())
 
 @router.message(CampaignWizard.duration)
 async def campaign_duration(message: Message, state: FSMContext) -> None:
@@ -251,7 +266,8 @@ async def campaign_duration(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(duration_seconds=minutes * 60)
     await state.set_state(CampaignWizard.count)
-    await message.answer("مرحله ۵ از ۵ — تعداد کل ایمیل‌هایی که می‌خواهی ارسال شوند را وارد کن:")
+    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به مدت", callback_data="campaign:back_duration"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await message.answer("مرحله ۶ — تعداد کل ایمیل‌ها را وارد کن:", reply_markup=kb.as_markup())
 
 @router.message(CampaignWizard.count)
 async def campaign_count(message: Message, state: FSMContext) -> None:
@@ -269,6 +285,9 @@ async def campaign_count(message: Message, state: FSMContext) -> None:
     recipient_ids = data.get("selected_recipient_ids", [])
     if not recipient_ids:
         await message.answer("گیرنده‌ای انتخاب نشده است."); await state.clear(); return
+    if count > len(recipient_ids):
+        await message.answer(f"تعداد ارسال ({count}) از گیرنده‌های انتخاب‌شده ({len(recipient_ids)}) بیشتر است. گیرنده بیشتری انتخاب کن یا تعداد را کاهش بده.")
+        return
     async with SessionLocal() as session:
         active = list((await session.scalars(select(EmailAccount).where(
             EmailAccount.id.in_(account_ids), EmailAccount.active.is_(True)))).all())
