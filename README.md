@@ -1,76 +1,258 @@
-# Mail Commander
+# Email Sender | فرستنده ایمیل
 
-Telegram-first email campaign manager built with Python 3.11+, aiogram 3, PostgreSQL, Redis and Celery. There is no web admin panel; management is through the Telegram bot. A small public HTTPS endpoint is included only for one-click email unsubscribe.
+ربات **Email Sender** یک سامانه مدیریت ارسال ایمیل از طریق تلگرام است. این پروژه توسط تیم **SourceHub** به‌صورت رایگان در اختیار کاربران قرار می‌گیرد.
 
-## Implemented
+> **قانون استفاده:** فروش خودِ سورس یا ارائه آن به‌عنوان محصول تجاری بدون اجازه صاحب پروژه مجاز نیست. ارسال ایمیل فقط باید برای گیرندگانی انجام شود که دریافت ایمیل را پذیرفته‌اند. قوانین سرویس‌دهنده ایمیل و درخواست لغو عضویت گیرندگان را رعایت کنید.
 
-- Persian Telegram management menu, dashboard counts and global wizard cancellation.
-- PostgreSQL models and Alembic initial migration.
-- SMTP account wizard with connection/authentication check, re-test and disable actions; SMTP credentials are Fernet-encrypted at rest. The password message is deleted from Telegram on a best-effort basis.
-- Manual recipient registration requiring a consent source.
-- CSV import requires explicit consent=true and a consent source; unsubscribed records are not reactivated by CSV import. CSV export is available.
-- Email template creation and listing.
-- Campaign draft wizard with plain-text and optional HTML body, preview, eligible-recipient count, explicit authorized-manager approval, immediate send or one-time scheduled send; campaign progress, pause, resume and cancel controls.
-- Celery worker with queued deliveries, duplicate-prevention keys, per-account hourly/daily app limits, retry handling, and conservative handling of interrupted in-flight messages to avoid automatic duplicate sends.
-- Public unsubscribe page and RFC 8058 one-click unsubscribe headers. Campaign approval is blocked until PUBLIC_BASE_URL is configured with HTTPS.
-- Role-based admins (campaign manager, recipient manager, report viewer) and audit events for key recipient, account, campaign and admin actions.
-- Delivery and campaign summary/error reports.
-- Docker Compose services for PostgreSQL, Redis, bot, web unsubscribe endpoint, worker, scheduler, migrations and periodic SQL+JSON backups.
-- Backup retention and owner Telegram notification/delivery.
-- First-install script prompts for only the Telegram bot token and owner Telegram ID; database password and encryption key are generated automatically.
-- Update, manual backup and SQL restore scripts.
-- Railway process definitions and GitHub Actions compile/test workflow.
+## ویژگی‌های ربات
 
-## Still incomplete / not yet production-verified
+1. داشبورد مدیریتی پیشرفته داخل تلگرام
+2. ویرایش متن پیام‌ها و نام دکمه‌های ربات
+3. تنظیم رنگ دکمه‌ها به‌صورت تکی و گروهی
+4. امکان اتصال چندین ایمیل فرستنده
+5. امکان مدیریت چندین ایمیل گیرنده
+6. ساخت کمپین ارسال به‌صورت مرحله‌ای همراه با پیش‌نمایش و تأیید نهایی
+7. افزودن مدیر و تعیین سطح دسترسی
+8. ارسال فوری و زمان‌بندی‌شده
+9. گزارش وضعیت کمپین‌ها و ارسال‌ها
+10. پشتیبانی از قالب‌های آماده و قالب‌های شخصی
+11. اتصال Gmail از طریق Google Apps Script
+12. امکان اجرا روی Railway با PostgreSQL و Redis
 
-- Gmail and Outlook OAuth2 flows; current account connection is SMTP only.
-- Campaign pause/resume/cancel controls, recurring schedules, recipient groups, HTML editing and template selection inside the campaign wizard.
-- Advanced analytics, bounce/complaint webhooks, role-based multi-admin management, full settings UI, and JSON restore.
-- Railway services have not been provisioned or deployed. A Procfile is provided, but Railway still needs separate services and variables.
-- No live SMTP delivery, provider quota, Telegram notification or full Docker deployment test has been performed in this environment. CI verifies Python package installation, compilation and unit tests only.
+---
 
-Do not consider the system production-ready until the remaining items and live integration tests are completed. Only send to recipients with documented consent. Respect provider terms and quotas. Never use an email account's primary password; use OAuth2 or provider-issued app passwords/dedicated SMTP credentials.
+## راه‌اندازی روی Railway
 
-## Linux VPS quick start
+### ۱. فورک و ساخت پروژه
 
-1. Clone this repository and enter its directory.
-2. Run:
+1. وارد GitHub شوید و مخزن را Fork کنید.
+2. به [Railway](https://railway.com) بروید و با حساب GitHub وارد شوید.
+3. دسترسی لازم را به Railway بدهید.
+4. از مخزن Fork شده یک پروژه یا سرویس جدید بسازید و Deploy را آغاز کنید.
 
-~~~bash
-chmod +x scripts/*.sh
-./scripts/install.sh
-~~~
+### ۲. افزودن دیتابیس‌ها
 
-3. Enter the Telegram bot token and owner Telegram numeric ID when prompted.
-4. Configure a public domain with HTTPS pointing to the web service, then set PUBLIC_BASE_URL in .env to that HTTPS origin before approving campaigns.
+در پروژه Railway روی **Add** کلیک کنید و از بخش **Database** این دو سرویس را اضافه کنید:
 
-The backup service creates SQL and JSON snapshots every six hours by default, keeps the newest eight of each, and attempts to send both files to the configured owner in Telegram. Large files may exceed Telegram's document limit but remain in the persistent backup volume.
+- PostgreSQL
+- Redis
 
-To restore a SQL backup downloaded from Telegram, copy it to the VPS and run:
+هر دو سرویس برای اجرای کامل ربات لازم هستند. آدرس اتصال آن‌ها را از بخش Variables سرویس‌های دیتابیس بردارید و در متغیرهای سرویس ربات قرار دهید. اگر Railway گزینه Reference Variable ارائه می‌کند، از همان استفاده کنید.
 
-~~~bash
-./scripts/restore.sh /path/to/backup.sql
-~~~
+### ۳. تنظیم متغیرهای محیطی
 
-The restore script requires typing RESTORE because the archive contains DROP statements.
+در سرویس اصلی ربات، بخش **Variables** را باز کنید و مقادیر زیر را تنظیم کنید:
 
-## Railway deployment outline
+| نام متغیر | مقدار |
+|---|---|
+| `BOT_TOKEN` | توکن ربات تلگرام از BotFather |
+| `OWNER_TELEGRAM_ID` | شناسه عددی تلگرام مالک ربات |
+| `DATABASE_URL` | آدرس اتصال PostgreSQL در Railway |
+| `REDIS_URL` | آدرس اتصال Redis در Railway |
+| `ENCRYPTION_KEY` | کلید Fernet برای رمزنگاری اطلاعات حساس |
+| `APP_TIMEZONE` | منطقه زمانی؛ برای ایران `Asia/Tehran` |
+| `DEFAULT_MAX_PER_HOUR` | سقف داخلی ارسال در ساعت؛ مقدار پیشنهادی `50` |
+| `DEFAULT_MAX_PER_DAY` | سقف داخلی ارسال در روز؛ مقدار پیشنهادی `300` |
+| `MAX_RECIPIENTS_PER_CAMPAIGN` | حداکثر گیرنده هر کمپین؛ مقدار پیشنهادی `500` |
+| `PUBLIC_BASE_URL` | آدرس HTTPS سرویس Web که در مرحله بعد ساخته می‌شود |
 
-Create separate services from this repository:
+**ساخت ENCRYPTION_KEY:** این دستور را در ترمینال دارای Python اجرا کنید و خروجی را عیناً در متغیر قرار دهید:
 
-- bot: Procfile process bot
-- worker: Procfile process worker
-- beat: Procfile process beat
-- web: Procfile process web; expose the generated domain and set PUBLIC_BASE_URL to its HTTPS URL
-- backup: Procfile process backup with a persistent volume mounted at /backups
-- migration: run Procfile process migrate as a pre-deploy / one-off command
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
-Attach Railway PostgreSQL and Redis plugins and set DATABASE_URL and REDIS_URL for every service. Set BOT_TOKEN, OWNER_TELEGRAM_ID, ENCRYPTION_KEY, APP_TIMEZONE, DEFAULT_MAX_PER_HOUR, DEFAULT_MAX_PER_DAY and MAX_RECIPIENTS_PER_CAMPAIGN. Do not start the bot until the migration process has completed. The Railway setup is documented but not yet automatically provisioned.
+مقادیر محدودیت ارسال، سقف داخلی برنامه هستند؛ محدودیت واقعی Gmail یا هر سرویس‌دهنده دیگری ممکن است کمتر باشد. افزایش این اعداد، سهمیه سرویس‌دهنده را افزایش نمی‌دهد.
 
-## Development
+> اگر PostgreSQL را به‌صورت سرویس مدیریت‌شده Railway اضافه کرده‌اید، معمولاً فقط به متغیر اتصال `DATABASE_URL` نیاز دارید. `POSTGRES_PASSWORD` برای راه‌اندازی نمونه PostgreSQL شخصی/خودمیزبان است و جزو تنظیمات الزامی برنامه نیست.
 
-~~~bash
+### ۴. ساخت سرویس Web و دامنه عمومی
+
+برای اینکه لینک لغو عضویت و مسیرهای عمومی برنامه کار کنند:
+
+1. یک سرویس دیگر از همین مخزن بسازید.
+2. Start Command آن را روی دستور زیر قرار دهید:
+
+```bash
+uvicorn app.api:app --host 0.0.0.0 --port $PORT
+```
+
+3. در تنظیمات همین سرویس، بخش **Networking** را باز کنید و **Generate Domain** را بزنید.
+4. دامنه HTTPS ساخته‌شده را کپی کنید.
+5. مقدار `PUBLIC_BASE_URL` را در سرویس‌های لازم روی همان دامنه قرار دهید؛ نمونه: `https://your-service.up.railway.app` (در انتهای آن اسلش نگذارید).
+
+متغیرهای اتصال دیتابیس و Redis و سایر تنظیمات موردنیاز برنامه را برای سرویس Web نیز تنظیم کنید.
+
+### ۵. اجرای ربات و مهاجرت دیتابیس
+
+Start Command سرویس اصلی ربات باید این باشد:
+
+```bash
+python -m app.runner
+```
+
+این اجرا ابتدا مهاجرت‌های دیتابیس را با Alembic انجام می‌دهد و سپس ربات تلگرام، Celery Worker و Celery Beat را اجرا می‌کند. بنابراین لازم نیست برای همین سه فرایند، سرویس جداگانه بسازید.
+
+برای پشتیبان‌گیری خودکار می‌توانید یک سرویس جداگانه از همین مخزن با دستور زیر ایجاد کنید و یک Volume دائمی روی مسیر `/backups` متصل کنید:
+
+```bash
+python -m app.tools.backup --loop
+```
+
+پس از تکمیل Deploy، ربات را در تلگرام باز کنید و دستور `/start` را بفرستید.
+
+---
+
+## اتصال Gmail با Google Apps Script
+
+برای اتصال هر آدرس Gmail، باید یک Google Apps Script بسازید و آن را به‌صورت Web App منتشر کنید. **این مرحله برای هر حساب فرستنده جداگانه انجام می‌شود.** اسکریپت با حساب Googleای ایمیل می‌فرستد که مالک یا اجراکننده اسکریپت است؛ وارد کردن آدرس یک Gmail دیگر به‌تنهایی باعث نمی‌شود ایمیل از آن حساب ارسال شود.
+
+### مرحله ۱: ساخت پروژه اسکریپت
+
+1. با همان حساب Gmailای که می‌خواهید فرستنده باشد وارد Google شوید.
+2. به [https://script.google.com](https://script.google.com) بروید.
+3. روی **New project** کلیک کنید.
+4. نام پروژه را مثلاً `Email Sender - Gmail` بگذارید.
+5. کد پیش‌فرض داخل فایل `Code.gs` را کامل پاک کنید.
+
+### مرحله ۲: قرار دادن کد
+
+کد زیر را کامل در فایل `Code.gs` قرار دهید:
+
+```javascript
+// یک کلید محرمانه طولانی و تصادفی انتخاب کنید.
+// همین مقدار را بعداً در ربات وارد خواهید کرد.
+const SECRET_KEY = "PUT_A_LONG_RANDOM_SECRET_HERE";
+
+function jsonResponse(data) {
+  return ContentService
+    .createTextOutput(JSON.stringify(data))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  return jsonResponse({
+    success: true,
+    service: "Email Sender Google Apps Script",
+    status: "online"
+  });
+}
+
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return jsonResponse({ success: false, error: "Empty request" });
+    }
+
+    const data = JSON.parse(e.postData.contents);
+
+    if (!data.key || data.key !== SECRET_KEY) {
+      return jsonResponse({ success: false, error: "Invalid secret key" });
+    }
+
+    const to = String(data.to || "").trim();
+    const subject = String(data.subject || "").trim();
+    const body = String(data.body || "");
+
+    if (!to || !subject || !body.trim()) {
+      return jsonResponse({
+        success: false,
+        error: "Recipient, subject and body are required"
+      });
+    }
+
+    // اعتبارسنجی اولیه آدرس گیرنده
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailPattern.test(to)) {
+      return jsonResponse({ success: false, error: "Invalid recipient email" });
+    }
+
+    GmailApp.sendEmail(to, subject, body);
+
+    return jsonResponse({ success: true, message: "Email sent" });
+  } catch (error) {
+    return jsonResponse({
+      success: false,
+      error: String(error && error.message ? error.message : error)
+    });
+  }
+}
+```
+
+**خیلی مهم:** عبارت `PUT_A_LONG_RANDOM_SECRET_HERE` را با یک رمز محرمانه تصادفی و طولانی جایگزین کنید. حداقل ۳۲ کاراکتر انتخاب کنید. این رمز را در اختیار دیگران قرار ندهید. همین رمز باید بدون تفاوت در مرحله اتصال ربات وارد شود.
+
+### مرحله ۳: انتشار به‌صورت Web App
+
+1. بالای صفحه روی **Deploy** کلیک کنید.
+2. گزینه **New deployment** را انتخاب کنید.
+3. روی آیکون چرخ‌دنده یا انتخاب نوع استقرار بزنید و **Web app** را انتخاب کنید.
+4. در قسمت **Execute as** گزینه **Me** را انتخاب کنید.
+5. در قسمت **Who has access** گزینه **Anyone** را انتخاب کنید.
+6. روی **Deploy** کلیک کنید.
+7. اگر گوگل درخواست دسترسی کرد، مراحل تأیید دسترسی Gmail را با همان حساب فرستنده کامل کنید.
+8. پس از انتشار، آدرس Web App را کپی کنید. آدرس باید به `/exec` ختم شود؛ مانند:
+
+```text
+https://script.google.com/macros/s/XXXXXXXXXXXX/exec
+```
+
+لینک و رمز محرمانه را نگه دارید؛ هر دو برای اتصال ربات لازم هستند.
+
+### مرحله ۴: افزودن Gmail در ربات
+
+1. وارد ربات تلگرام شوید و از منو به **حساب‌های ایمیل** بروید.
+2. گزینه **افزودن Gmail (Apps Script)** را انتخاب کنید.
+3. آدرس کامل Gmailای را وارد کنید که اسکریپت با آن ساخته و منتشر شده است.
+4. لینک Web App که به `/exec` ختم می‌شود را ارسال کنید.
+5. مقدار `SECRET_KEY` که در کد قرار داده‌اید را ارسال کنید.
+6. ربات اتصال را آزمایش می‌کند و یک ایمیل تست به همان آدرس Gmail می‌فرستد. اگر تست موفق باشد، حساب ذخیره می‌شود.
+
+اگر اتصال ناموفق بود، این موارد را بررسی کنید:
+
+- لینک ارسالی دقیقاً لینک Web App و دارای انتهای `/exec` باشد.
+- گزینه **Who has access** روی **Anyone** باشد.
+- مقدار Secret در کد و ربات دقیقاً یکسان باشد.
+- اسکریپت با همان حساب Gmail فرستنده منتشر شده باشد.
+- مجوزهای درخواستی Google برای ارسال ایمیل تأیید شده باشند.
+
+### مرحله ۵: افزودن چند حساب فرستنده
+
+برای هر Gmail فرستنده دیگر، مراحل ساخت و انتشار اسکریپت را با همان حساب تکرار کنید و سپس آن را از منوی ربات اضافه کنید. هر حساب باید Web App URL و Secret مخصوص خودش را داشته باشد. یک اسکریپت به‌طور خودکار به صندوق Gmailهای دیگر دسترسی ارسال پیدا نمی‌کند.
+
+### به‌روزرسانی کد اسکریپت
+
+اگر بعداً کد `Code.gs` را تغییر دادید:
+
+1. در Google Apps Script روی **Deploy → Manage deployments** بروید.
+2. استقرار Web App را با آیکون مداد ویرایش کنید.
+3. در بخش Version گزینه **New version** را انتخاب کنید.
+4. روی **Deploy** بزنید.
+
+### نکات مهم درباره Gmail
+
+- ایمیل‌ها از حساب Googleای ارسال می‌شوند که اسکریپت با آن اجرا می‌شود.
+- Google برای ارسال روزانه و تعداد گیرندگان محدودیت دارد؛ این محدودیت‌ها مستقل از تنظیمات ربات هستند.
+- این روش تضمین نمی‌کند ایمیل حتماً وارد Inbox شود؛ محتوای پیام، اعتبار دامنه/حساب، رفتار گیرندگان و سیاست‌های Google اثرگذارند.
+- فقط برای گیرندگانی ایمیل بفرستید که رضایت دریافت دارند. درخواست لغو عضویت را رعایت کنید و از ارسال ناخواسته یا دور زدن محدودیت‌های Google استفاده نکنید.
+- این اتصال از متن ساده ایمیل استفاده می‌کند؛ برای ارسال HTML از مسیر SMTP پشتیبانی‌شده در برنامه استفاده کنید.
+
+---
+
+## امنیت و حریم خصوصی
+
+- رمزهای اتصال حساب‌ها در دیتابیس به‌صورت رمزنگاری‌شده نگهداری می‌شوند؛ مقدار `ENCRYPTION_KEY` را محرمانه نگه دارید و آن را تغییر ندهید، مگر اینکه برنامه‌ای برای رمزگشایی مجدد اطلاعات قبلی داشته باشید.
+- Secret اسکریپت را در مخزن GitHub یا پیام‌های عمومی قرار ندهید.
+- برای حساب Gmail از رمز اصلی حساب Google استفاده نکنید؛ اتصال Apps Script با مجوز رسمی Google انجام می‌شود.
+- فهرست گیرندگان باید دارای منبع رضایت قابل اثبات باشد.
+
+## توسعه و اجرای محلی
+
+برای نصب وابستگی‌های توسعه و اجرای تست‌ها:
+
+```bash
 pip install -e '.[dev]'
 python -m compileall -q app tests migrations
 pytest -q
-~~~
+```
+
+برای اجرای برنامه محلی، متغیرهای لازم را مطابق فایل `.env.example` تنظیم کنید.
