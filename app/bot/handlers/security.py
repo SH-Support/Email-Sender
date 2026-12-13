@@ -35,7 +35,7 @@ async def list_admins(query: CallbackQuery) -> None:
         if admin.active and admin.telegram_id != settings.owner_telegram_id:
             kb.button(text=f"غیرفعال‌سازی {admin.telegram_id}", callback_data=f"security:disable:{admin.telegram_id}")
     kb.button(text="➕ افزودن مدیر", callback_data="security:add_admin")
-    kb.button(text="🔙 بازگشت", callback_data="menu:home")
+    kb.button(text="🔙 بازگشت", callback_data="menu:settings")
     kb.adjust(1)
     await query.message.edit_text("🛡 <b>مدیران سامانه</b>\n\n" + "\n".join(lines), reply_markup=kb.as_markup(), parse_mode="HTML")
     await query.answer()
