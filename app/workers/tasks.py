@@ -25,17 +25,7 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
             campaign = await session.get(Campaign, campaign_id)
             if campaign is None or campaign.status != CampaignStatus.RUNNING:
                 return counts
-            account = await session.get(EmailAccount, campaign.account_id)
-            if account is None or not account.active:
-                campaign.status = CampaignStatus.FAILED
-                await session.commit()
-                return counts
-            credentials = json.loads(decrypt_secret(account.encrypted_credentials))
-            smtp = None
-            if account.provider == "smtp":
-                smtp = SMTPSettings(host=account.smtp_host or "", port=account.smtp_port or 587,
-                    username=credentials["username"], password=credentials["password"],
-                    use_starttls=account.use_starttls, use_ssl=account.use_ssl)
+            # Sender accounts are selected per delivery, allowing round-robin multi-account campaigns.
             stale_before = datetime.now(timezone.utc) - timedelta(minutes=2)
             stuck = list((await session.scalars(select(Delivery).where(
                 Delivery.campaign_id == campaign_id,
@@ -55,7 +45,7 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 delivery = await session.scalar(select(Delivery).where(
                     Delivery.campaign_id == campaign_id,
                     Delivery.status == "queued",
-                ).order_by(Delivery.id).limit(1).with_for_update(skip_locked=True))
+                , Delivery.scheduled_for <= datetime.now(timezone.utc)).order_by(Delivery.scheduled_for, Delivery.id).limit(1).with_for_update(skip_locked=True))
                 if delivery is None:
                     break
                 recipient = await session.get(Recipient, delivery.recipient_id)
@@ -65,6 +55,19 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     await session.commit()
                     counts["skipped"] += 1
                     continue
+                account = await session.get(EmailAccount, delivery.sender_account_id or campaign.account_id)
+                if account is None or not account.active:
+                    delivery.status = "failed"
+                    delivery.error_code = "sender_account_inactive"
+                    await session.commit()
+                    counts["failed"] += 1
+                    continue
+                credentials = json.loads(decrypt_secret(account.encrypted_credentials))
+                smtp = None
+                if account.provider == "smtp":
+                    smtp = SMTPSettings(host=account.smtp_host or "", port=account.smtp_port or 587,
+                        username=credentials["username"], password=credentials["password"],
+                        use_starttls=account.use_starttls, use_ssl=account.use_ssl)
                 permitted = await allow_send(redis, account_id=account.id,
                     per_hour=settings.default_max_per_hour, per_day=settings.default_max_per_day)
                 if not permitted:
