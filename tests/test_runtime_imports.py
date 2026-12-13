@@ -13,6 +13,7 @@ os.environ.setdefault("PUBLIC_BASE_URL", "https://mail.example.test")
 def test_application_modules_import_without_external_services() -> None:
     modules = [
         "app.__main__",
+        "app.bot.middlewares",
         "app.api",
         "app.bot.handlers.accounts",
         "app.bot.handlers.campaigns",
