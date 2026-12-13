@@ -3,6 +3,7 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message
 from app.bot.keyboards import main_menu
 from app.services.permissions import is_admin
+from app.bot.handlers.texts import get_bot_text
 
 router = Router()
 
