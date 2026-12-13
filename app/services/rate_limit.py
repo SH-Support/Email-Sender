@@ -1,5 +1,8 @@
+import logging
 import time
 from redis.asyncio import Redis
+
+logger = logging.getLogger(__name__)
 
 
 def _quota_keys(account_id: int, now: float | None = None) -> tuple[str, str]:
@@ -22,6 +25,7 @@ async def seconds_until_quota_reset(
     else:
         reset_at = (int(current // 3600) + 1) * 3600
     return max(1, int(reset_at - current))
+
 
 async def reserve_send_slot(
     redis: Redis, *, account_id: int, per_hour: int, per_day: int
@@ -46,4 +50,13 @@ async def reserve_send_slot(
     if d == 1 then redis.call('EXPIRE', KEYS[2], 87000) end
     return 1
     """
-    return bool(await redis.eval(script, 2, hour_key, day_key, per_hour, per_day))
+    reserved = bool(await redis.eval(script, 2, hour_key, day_key, per_hour, per_day))
+    if not reserved:
+        hour_count, day_count = await redis.mget(hour_key, day_key)
+        hour_used = int(hour_count or 0)
+        day_used = int(day_count or 0)
+        logger.warning(
+            "Send quota blocked: account_id=%s hourly=%s/%s daily=%s/%s",
+            account_id, hour_used, per_hour, day_used, per_day,
+        )
+    return reserved
