@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.database.models import EmailTemplate
 from app.database.session import SessionLocal
 from app.services.audit import write_audit
+from app.services.permissions import has_permission
 
 router = Router()
 
@@ -20,7 +21,7 @@ class TemplateWizard(StatesGroup):
 
 @router.callback_query(F.data == "template:add")
 async def start_template(query: CallbackQuery, state: FSMContext) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     await state.clear()
@@ -53,7 +54,7 @@ async def template_subject(message: Message, state: FSMContext) -> None:
 
 @router.message(TemplateWizard.body)
 async def template_body(message: Message, state: FSMContext) -> None:
-    if message.from_user is None or message.from_user.id != settings.owner_telegram_id:
+    if message.from_user is None or not await has_permission(message.from_user.id, "campaigns"):
         return
     body = (message.text or "").strip()
     if not body or len(body) > 100000:
@@ -77,7 +78,7 @@ async def template_body(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "template:list")
 async def list_templates(query: CallbackQuery) -> None:
-    if query.from_user.id != settings.owner_telegram_id:
+    if not await has_permission(query.from_user.id, "campaigns"):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     async with SessionLocal() as session:
