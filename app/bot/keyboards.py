@@ -10,7 +10,6 @@ async def main_menu() -> InlineKeyboardMarkup:
         ("menu:recipients", "👥 گیرندگان"), ("menu:campaigns", "📨 کمپین‌ها"),
         ("menu:templates", "🗂 قالب‌ها"), ("menu:reports", "📈 گزارش‌ها"),
         ("menu:settings", "⚙️ تنظیمات ربات"), ("menu:help", "❓ راهنما"),
-        ("textedit:list", "📝 مدیریت متن‌ها"),
     ]
     for callback, default in items:
         kb.button(text=await get_button_text(callback, default), callback_data=callback)
@@ -24,6 +23,7 @@ async def settings_menu() -> InlineKeyboardMarkup:
         ("settings:limits", "⏱ محدودیت‌های ارسال"),
         ("settings:timezone", "🌍 منطقه زمانی"),
         ("security:admins", "👤 مدیریت مدیران"),
+        ("textedit:list", "📝 مدیریت متن‌ها"),
     ]
     for callback, default in items:
         kb.button(text=await get_button_text(callback, default), callback_data=callback)
