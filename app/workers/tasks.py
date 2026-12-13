@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import json
 from sqlalchemy import select, func
 from redis.asyncio import Redis
-from aiosmtplib.errors import SMTPResponseException
+from aiosmtplib.errors import SMTPException, SMTPResponseException
 from app.core.config import settings
 from app.core.security import decrypt_secret
 from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient
@@ -86,7 +86,7 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     delivery.status = "failed"
                     await session.commit()
                     counts["failed"] += 1
-                except (TimeoutError, OSError) as exc:
+                except (SMTPException, TimeoutError, OSError) as exc:
                     delivery.error_code = type(exc).__name__
                     if delivery.attempts < 3:
                         delivery.status = "queued"
