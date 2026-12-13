@@ -13,6 +13,7 @@ from app.bot.handlers.templates import router as templates_router
 from app.bot.handlers.security import router as security_router
 from app.bot.handlers.reports import router as reports_router
 from app.core.config import settings
+from app.bot.middlewares import CancelMiddleware
 
 
 async def main() -> None:
@@ -20,6 +21,7 @@ async def main() -> None:
     bot = Bot(token=settings.bot_token.get_secret_value())
     redis = Redis.from_url(settings.redis_url)
     dispatcher = Dispatcher(storage=RedisStorage(redis=redis))
+    dispatcher.message.middleware(CancelMiddleware())
     dispatcher.include_router(security_router)
     dispatcher.include_router(reports_router)
     dispatcher.include_router(templates_router)
