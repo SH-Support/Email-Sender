@@ -9,13 +9,19 @@ def _quota_keys(account_id: int, now: float | None = None) -> tuple[str, str]:
     return hour_key, day_key
 
 
-def seconds_until_quota_reset(*, per_hour: int, per_day: int, now: float | None = None) -> int:
-    """Return a bounded wait until the limiting UTC quota window resets."""
+async def seconds_until_quota_reset(
+    redis: Redis, *, account_id: int, per_hour: int, per_day: int,
+    now: float | None = None,
+) -> int:
+    """Return the reset time for the quota window that is actually exhausted."""
     current = time.time() if now is None else now
-    hour_key_reset = (int(current // 3600) + 1) * 3600
-    day_key_reset = (int(current // 86400) + 1) * 86400
-    return max(1, int((day_key_reset if per_day <= 0 else hour_key_reset) - current))
-
+    hour_key, day_key = _quota_keys(account_id, current)
+    hour_count, day_count = await redis.mget(hour_key, day_key)
+    if int(day_count or 0) >= per_day:
+        reset_at = (int(current // 86400) + 1) * 86400
+    else:
+        reset_at = (int(current // 3600) + 1) * 3600
+    return max(1, int(reset_at - current))
 
 async def reserve_send_slot(
     redis: Redis, *, account_id: int, per_hour: int, per_day: int
