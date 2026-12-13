@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     database_url: str
     redis_url: str
     encryption_key: SecretStr
+    public_base_url: str = ""
     app_env: str = "production"
     app_timezone: str = "UTC"
     log_level: str = "INFO"
@@ -20,6 +21,14 @@ class Settings(BaseSettings):
     def validate_database_url(cls, value: str) -> str:
         if not value.startswith("postgresql+asyncpg://"):
             raise ValueError("DATABASE_URL must use postgresql+asyncpg://")
+        return value
+
+    @field_validator("public_base_url")
+    @classmethod
+    def validate_public_base_url(cls, value: str) -> str:
+        value = value.rstrip("/")
+        if value and not value.startswith("https://"):
+            raise ValueError("PUBLIC_BASE_URL must use HTTPS")
         return value
 
 settings = Settings()
