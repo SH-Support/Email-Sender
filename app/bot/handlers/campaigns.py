@@ -292,9 +292,6 @@ async def campaign_count(message: Message, state: FSMContext) -> None:
     recipient_ids = data.get("selected_recipient_ids", [])
     if not recipient_ids:
         await message.answer("گیرنده‌ای انتخاب نشده است."); await state.clear(); return
-    if count > len(recipient_ids):
-        await message.answer(f"تعداد ارسال ({count}) از گیرنده‌های انتخاب‌شده ({len(recipient_ids)}) بیشتر است. گیرنده بیشتری انتخاب کن یا تعداد را کاهش بده.")
-        return
     async with SessionLocal() as session:
         active = list((await session.scalars(select(EmailAccount).where(
             EmailAccount.id.in_(account_ids), EmailAccount.active.is_(True)))).all())
@@ -336,13 +333,13 @@ async def review_campaign(query: CallbackQuery) -> None:
         count = await session.scalar(select(func.count()).select_from(Recipient).where(
             Recipient.id.in_(campaign.selected_recipient_ids or []), Recipient.consented.is_(True),
             Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)))
-        count = min(count or 0, campaign.target_count or (count or 0))
+        eligible_recipients = count or 0
     preview = escape(campaign.text_body[:700])
     schedule = campaign.scheduled_at.astimezone(ZoneInfo(settings.app_timezone)).strftime("%Y-%m-%d %H:%M") if campaign.scheduled_at else "بلافاصله پس از تأیید"
     body = (
         f"🔍 <b>بررسی کمپین #{campaign.id}</b>\n\n"
         f"نام: {escape(campaign.name)}\nفرستنده‌ها: {escape(', '.join(a.sender_email for a in accounts))}\n"
-        f"موضوع: {escape(campaign.subject)}\nتعداد هدف: <b>{campaign.target_count or 0}</b> | واجد شرایط: <b>{count or 0}</b>\n"
+        f"موضوع: {escape(campaign.subject)}\nگیرندگان انتخاب‌شده: <b>{eligible_recipients}</b> | کل ایمیل‌های ارسالی: <b>{campaign.target_count or 0}</b>\n"
         f"مدت پخش: {campaign.duration_seconds // 60} دقیقه\nزمان: {schedule}\nوضعیت: {campaign.status.value}\n\n"
         f"<pre>{preview}</pre>\n\n"
         "تأیید نهایی، تعداد تعیین‌شده را فقط برای گیرندگان دارای رضایت معتبر و لغو‌اشتراک‌نکرده در صف قرار می‌دهد."
@@ -380,22 +377,24 @@ async def approve_campaign(query: CallbackQuery) -> None:
             return
         recipients = list((await session.scalars(select(Recipient).where(
             Recipient.id.in_(campaign.selected_recipient_ids or []), Recipient.consented.is_(True),
-            Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)).order_by(Recipient.id).limit(campaign.target_count or settings.max_recipients_per_campaign))).all())
-        recipient_count = len(recipients)
+            Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)).order_by(Recipient.id))).all())
         if not recipients:
             await query.answer("گیرنده واجد شرایطی وجود ندارد.", show_alert=True)
             return
-        if recipient_count > settings.max_recipients_per_campaign:
-            await query.answer(f"تعداد گیرندگان از سقف {settings.max_recipients_per_campaign} بیشتر است.", show_alert=True)
+        target_count = campaign.target_count or 0
+        if target_count < 1 or target_count > settings.max_recipients_per_campaign:
+            await query.answer(f"تعداد کل ایمیل‌ها باید بین ۱ تا {settings.max_recipients_per_campaign} باشد.", show_alert=True)
             return
+        recipient_count = target_count
         start_at = datetime.now(timezone.utc)
         span = campaign.duration_seconds or 0
-        for index, recipient in enumerate(recipients):
-            due_at = start_at + timedelta(seconds=(span * index / max(recipient_count - 1, 1)))
+        for index in range(target_count):
+            recipient = recipients[index % len(recipients)]
+            due_at = start_at + timedelta(seconds=(span * index / max(target_count - 1, 1)))
             sender_id = account_ids[index % len(account_ids)]
             session.add(Delivery(campaign_id=campaign.id, recipient_id=recipient.id,
-                sender_account_id=sender_id, scheduled_for=due_at,
-                status="queued", idempotency_key=f"{campaign.id}:{recipient.id}"))
+                sequence_no=index + 1, sender_account_id=sender_id, scheduled_for=due_at,
+                status="queued", idempotency_key=f"{campaign.id}:{index + 1}"))
         campaign.approved_by = query.from_user.id
         campaign.approved_at = datetime.now(timezone.utc)
         scheduled_for_later = False
