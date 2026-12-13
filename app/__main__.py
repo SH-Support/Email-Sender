@@ -15,14 +15,16 @@ from app.bot.handlers.reports import router as reports_router
 from app.bot.handlers.texts import router as texts_router
 from app.bot.handlers.settings import router as settings_router
 from app.core.config import settings
-from app.bot.middlewares import CancelMiddleware\nfrom app.bot.styled_keyboard import load_button_styles
+from app.bot.middlewares import CancelMiddleware
+from app.bot.styled_keyboard import load_button_styles
 
 
 async def main() -> None:
     logging.basicConfig(level=settings.log_level)
     bot = Bot(token=settings.bot_token.get_secret_value())
     redis = Redis.from_url(settings.redis_url)
-    await load_button_styles()\n    dispatcher = Dispatcher(storage=RedisStorage(redis=redis))
+    await load_button_styles()
+    dispatcher = Dispatcher(storage=RedisStorage(redis=redis))
     dispatcher.message.middleware(CancelMiddleware())
     dispatcher.include_router(texts_router)
     dispatcher.include_router(settings_router)

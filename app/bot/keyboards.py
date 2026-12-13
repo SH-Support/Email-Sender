@@ -23,7 +23,8 @@ async def settings_menu() -> InlineKeyboardMarkup:
         ("settings:limits", "⏱ محدودیت‌های ارسال"),
         ("settings:timezone", "🌍 منطقه زمانی"),
         ("security:admins", "👤 مدیریت مدیران"),
-        ("settings:button_styles", "🎨 مدیریت رنگ دکمه‌ها"),\n        ("textedit:list", "📝 مدیریت متن‌ها"),
+        ("settings:button_styles", "🎨 مدیریت رنگ دکمه‌ها"),
+        ("textedit:list", "📝 مدیریت متن‌ها"),
     ]
     for callback, default in items:
         kb.button(text=await get_button_text(callback, default), callback_data=callback)
