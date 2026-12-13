@@ -3,6 +3,7 @@ from aiogram.types import CallbackQuery
 
 from app.core.config import settings
 from app.bot.keyboards import settings_menu
+from app.bot.keyboards import settings_menu
 
 router = Router()
 
