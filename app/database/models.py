@@ -95,10 +95,11 @@ class Campaign(Base):
 
 class Delivery(Base):
     __tablename__ = "deliveries"
-    __table_args__ = (UniqueConstraint("campaign_id", "recipient_id", name="uq_campaign_recipient"),)
+    __table_args__ = (UniqueConstraint("campaign_id", "sequence_no", name="uq_campaign_delivery_sequence"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), index=True)
     recipient_id: Mapped[int] = mapped_column(ForeignKey("recipients.id"), index=True)
+    sequence_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     sender_account_id: Mapped[int | None] = mapped_column(ForeignKey("email_accounts.id"), nullable=True)
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="queued")
