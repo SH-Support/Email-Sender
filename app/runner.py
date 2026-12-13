@@ -25,6 +25,12 @@ async def main() -> int:
             "beat", "--loglevel=INFO",
         ]),
     ]
+    migration = await asyncio.create_subprocess_exec(sys.executable, "-m", "alembic", "upgrade", "head")
+    migration_code = await migration.wait()
+    if migration_code != 0:
+        logger.error("Database migrations failed with code %s; services will not start.", migration_code)
+        return migration_code
+
     processes = []
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()
