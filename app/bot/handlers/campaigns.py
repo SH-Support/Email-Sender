@@ -219,6 +219,13 @@ async def campaign_back_senders(query: CallbackQuery, state: FSMContext):
         reply_markup=await _account_keyboard(state, rows))
     await query.answer()
 
+@router.callback_query(F.data == "campaign:back_subject")
+async def campaign_back_subject(query: CallbackQuery, state: FSMContext):
+    await state.set_state(CampaignWizard.subject)
+    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await query.message.answer("موضوع ایمیل را دوباره وارد کن:", reply_markup=kb.as_markup())
+    await query.answer()
+
 @router.message(CampaignWizard.subject)
 async def campaign_subject(message: Message, state: FSMContext) -> None:
     subject = (message.text or "").strip()
