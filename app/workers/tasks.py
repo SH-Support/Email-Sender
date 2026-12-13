@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.core.security import decrypt_secret
 from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient
 from app.database.session import SessionLocal
-from app.services.email_sender import SMTPSettings, send_message
+from app.services.email_sender import SMTPSettings, send_message, send_via_apps_script
 from app.services.rate_limit import allow_send
 from app.workers.celery_app import celery_app
 
@@ -31,9 +31,11 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 await session.commit()
                 return counts
             credentials = json.loads(decrypt_secret(account.encrypted_credentials))
-            smtp = SMTPSettings(host=account.smtp_host or "", port=account.smtp_port or 587,
-                username=credentials["username"], password=credentials["password"],
-                use_starttls=account.use_starttls, use_ssl=account.use_ssl)
+            smtp = None
+            if account.provider == "smtp":
+                smtp = SMTPSettings(host=account.smtp_host or "", port=account.smtp_port or 587,
+                    username=credentials["username"], password=credentials["password"],
+                    use_starttls=account.use_starttls, use_ssl=account.use_ssl)
             stale_before = datetime.now(timezone.utc) - timedelta(minutes=2)
             stuck = list((await session.scalars(select(Delivery).where(
                 Delivery.campaign_id == campaign_id,
@@ -73,10 +75,16 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 await session.commit()
                 unsubscribe_url = f"{settings.public_base_url}/unsubscribe/{recipient.unsubscribe_token}"
                 try:
-                    result = await send_message(smtp, sender_email=account.sender_email,
-                        sender_name=account.label, recipient_email=recipient.email,
-                        subject=campaign.subject, text_body=campaign.text_body,
-                        html_body=campaign.html_body, unsubscribe_url=unsubscribe_url)
+                    if account.provider == "apps_script":
+                        result = await send_via_apps_script(
+                            script_url=credentials["script_url"], secret=credentials["secret"],
+                            recipient_email=recipient.email, subject=campaign.subject,
+                            text_body=campaign.text_body, unsubscribe_url=unsubscribe_url)
+                    else:
+                        result = await send_message(smtp, sender_email=account.sender_email,
+                            sender_name=account.label, recipient_email=recipient.email,
+                            subject=campaign.subject, text_body=campaign.text_body,
+                            html_body=campaign.html_body, unsubscribe_url=unsubscribe_url)
                     delivery.status = "sent"
                     delivery.provider_message_id = result
                     delivery.error_code = None
@@ -101,8 +109,6 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     await session.commit()
                     counts["failed"] += 1
                 except (SMTPException, TimeoutError, OSError) as exc:
-                    # The SMTP server may have accepted the message before the connection failed.
-                    # Mark uncertain instead of retrying and risking a duplicate.
                     delivery.status = "uncertain"
                     delivery.error_code = f"delivery_uncertain_{type(exc).__name__}"
                     await session.commit()
@@ -156,7 +162,6 @@ async def _dispatch_due_campaigns() -> int:
             send_campaign.delay(campaign_id)
             dispatched += 1
         except Exception:
-            # Leave RUNNING campaigns recoverable; the next beat tick retries enqueueing.
             pass
     return dispatched
 
