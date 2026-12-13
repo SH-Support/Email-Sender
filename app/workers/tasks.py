@@ -1,9 +1,9 @@
 import asyncio
 from datetime import datetime, timezone
+import json
 from sqlalchemy import select, func
 from redis.asyncio import Redis
 from aiosmtplib.errors import SMTPResponseException
-
 from app.core.config import settings
 from app.core.security import decrypt_secret
 from app.database.models import Campaign, CampaignStatus, Delivery, EmailAccount, Recipient
@@ -12,10 +12,8 @@ from app.services.email_sender import SMTPSettings, send_message
 from app.services.rate_limit import allow_send
 from app.workers.celery_app import celery_app
 
-
 class RetryableDeliveryError(Exception):
     pass
-
 
 async def _process_campaign(campaign_id: int) -> dict[str, int]:
     if not settings.public_base_url:
@@ -32,37 +30,25 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 campaign.status = CampaignStatus.FAILED
                 await session.commit()
                 return counts
-            credentials = __import__("json").loads(decrypt_secret(account.encrypted_credentials))
-            smtp = SMTPSettings(
-                host=account.smtp_host or "",
-                port=account.smtp_port or 587,
-                username=credentials["username"],
-                password=credentials["password"],
-                use_starttls=account.use_starttls,
-                use_ssl=account.use_ssl,
-            )
-            # A delivery left in "sending" after a worker crash is uncertain.
-            # Do not retry it automatically: SMTP may already have accepted it.
+            credentials = json.loads(decrypt_secret(account.encrypted_credentials))
+            smtp = SMTPSettings(host=account.smtp_host or "", port=account.smtp_port or 587,
+                username=credentials["username"], password=credentials["password"],
+                use_starttls=account.use_starttls, use_ssl=account.use_ssl)
             stuck = list((await session.scalars(select(Delivery).where(
-                Delivery.campaign_id == campaign_id, Delivery.status == "sending"
-            ))).all())
+                Delivery.campaign_id == campaign_id, Delivery.status == "sending"))).all())
             for delivery in stuck:
                 delivery.status = "uncertain"
                 delivery.error_code = "worker_interrupted"
             if stuck:
                 await session.commit()
-
         while True:
             async with SessionLocal() as session:
                 campaign = await session.get(Campaign, campaign_id)
                 if campaign is None or campaign.status != CampaignStatus.RUNNING:
                     break
-                delivery = await session.scalar(
-                    select(Delivery).where(
-                        Delivery.campaign_id == campaign_id,
-                        Delivery.status == "queued",
-                    ).order_by(Delivery.id).limit(1)
-                )
+                delivery = await session.scalar(select(Delivery).where(
+                    Delivery.campaign_id == campaign_id, Delivery.status == "queued"
+                ).order_by(Delivery.id).limit(1))
                 if delivery is None:
                     break
                 recipient = await session.get(Recipient, delivery.recipient_id)
@@ -72,11 +58,8 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     await session.commit()
                     counts["skipped"] += 1
                     continue
-                permitted = await allow_send(
-                    redis, account_id=account.id,
-                    per_hour=settings.default_max_per_hour,
-                    per_day=settings.default_max_per_day,
-                )
+                permitted = await allow_send(redis, account_id=account.id,
+                    per_hour=settings.default_max_per_hour, per_day=settings.default_max_per_day)
                 if not permitted:
                     raise RetryableDeliveryError("Configured send quota reached.")
                 delivery.status = "sending"
@@ -85,16 +68,10 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 await session.commit()
                 unsubscribe_url = f"{settings.public_base_url}/unsubscribe/{recipient.unsubscribe_token}"
                 try:
-                    result = await send_message(
-                        smtp,
-                        sender_email=account.sender_email,
-                        sender_name=account.label,
-                        recipient_email=recipient.email,
-                        subject=campaign.subject,
-                        text_body=campaign.text_body,
-                        html_body=campaign.html_body,
-                        unsubscribe_url=unsubscribe_url,
-                    )
+                    result = await send_message(smtp, sender_email=account.sender_email,
+                        sender_name=account.label, recipient_email=recipient.email,
+                        subject=campaign.subject, text_body=campaign.text_body,
+                        html_body=campaign.html_body, unsubscribe_url=unsubscribe_url)
                     delivery.status = "sent"
                     delivery.provider_message_id = result
                     delivery.error_code = None
@@ -123,14 +100,11 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     delivery.error_code = type(exc).__name__
                     await session.commit()
                     counts["failed"] += 1
-
         async with SessionLocal() as session:
             campaign = await session.get(Campaign, campaign_id)
             if campaign is not None and campaign.status == CampaignStatus.RUNNING:
                 remaining = await session.scalar(select(func.count()).select_from(Delivery).where(
-                    Delivery.campaign_id == campaign_id,
-                    Delivery.status.in_(["queued", "sending"]),
-                ))
+                    Delivery.campaign_id == campaign_id, Delivery.status.in_(["queued", "sending"])))
                 if not remaining:
                     campaign.status = CampaignStatus.COMPLETED
                 await session.commit()
@@ -138,11 +112,34 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
     finally:
         await redis.aclose()
 
+async def _dispatch_due_campaigns() -> int:
+    now = datetime.now(timezone.utc)
+    async with SessionLocal() as session:
+        due = list((await session.scalars(select(Campaign).where(
+            Campaign.status == CampaignStatus.SCHEDULED,
+            Campaign.approved_at.is_not(None),
+            Campaign.scheduled_at <= now,
+        ).with_for_update(skip_locked=True).limit(50))).all())
+        ids = [campaign.id for campaign in due]
+        for campaign in due:
+            campaign.status = CampaignStatus.RUNNING
+        await session.commit()
+    dispatched = 0
+    for campaign_id in ids:
+        try:
+            send_campaign.delay(campaign_id)
+            dispatched += 1
+        except Exception:
+            async with SessionLocal() as session:
+                campaign = await session.get(Campaign, campaign_id)
+                if campaign:
+                    campaign.status = CampaignStatus.FAILED
+                    await session.commit()
+    return dispatched
 
 @celery_app.task(name="mail_commander.healthcheck")
 def healthcheck() -> dict[str, str]:
     return {"status": "ok", "component": "worker"}
-
 
 @celery_app.task(bind=True, name="mail_commander.send_campaign", max_retries=None)
 def send_campaign(self, campaign_id: int) -> dict[str, int]:
@@ -150,3 +147,7 @@ def send_campaign(self, campaign_id: int) -> dict[str, int]:
         return asyncio.run(_process_campaign(campaign_id))
     except RetryableDeliveryError as exc:
         raise self.retry(exc=exc, countdown=300)
+
+@celery_app.task(name="mail_commander.dispatch_due_campaigns")
+def dispatch_due_campaigns() -> int:
+    return asyncio.run(_dispatch_due_campaigns())
