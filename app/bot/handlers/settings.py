@@ -1,6 +1,6 @@
 from aiogram import Router, F
 from aiogram.types import CallbackQuery
-from app.bot.styled_keyboard import GROUPS, BUTTON_CHOICES, load_button_styles, save_button_style, InlineKeyboardBuilder
+from app.bot.styled_keyboard import GROUPS, BUTTON_CHOICES, GROUP_STYLES, BUTTON_STYLES, load_button_styles, save_button_style, InlineKeyboardBuilder
 
 from app.core.config import settings
 from app.bot.keyboards import settings_menu
@@ -48,7 +48,7 @@ def _style_keyboard(kind: str, key: str):
     kb = InlineKeyboardBuilder()
     for style, label in STYLE_LABELS.items():
         target = "g" if kind == "group" else "b"
-        kb.button(text=label, callback_data=f"btnstyle:set{target}:{key}:{style}")
+        kb.button(text=label, callback_data=f"btnstyle:set{target}:{key}:{style}", style=style)
     if kind == "button":
         kb.button(text="↩️ استفاده از رنگ گروه", callback_data=f"btnstyle:inherit:{key}")
     kb.button(text="🔙 بازگشت", callback_data="settings:button_styles")
@@ -68,7 +68,7 @@ async def button_styles_home(query: CallbackQuery) -> None:
     kb.button(text="🔙 بازگشت به تنظیمات", callback_data="menu:settings")
     kb.adjust(1)
     await query.message.edit_text(
-        "🎨 <b>مدیریت رنگ دکمه‌های شیشه‌ای</b>\n\\n"
+        "🎨 <b>مدیریت رنگ دکمه‌های شیشه‌ای</b>\n\n"
         "می‌توانی برای هر گروه یک رنگ پیش‌فرض تعیین کنی و برای دکمه‌های خاص، رنگ مستقل بگذاری. "
         "رنگ اختصاصی هر دکمه بر رنگ گروه اولویت دارد.",
         reply_markup=kb.as_markup(), parse_mode="HTML")
@@ -81,10 +81,10 @@ async def button_style_groups(query: CallbackQuery) -> None:
     await load_button_styles()
     kb = InlineKeyboardBuilder()
     for key, label in GROUPS.items():
-        current = STYLE_LABELS.get(__import__("app.bot.styled_keyboard", fromlist=["GROUP_STYLES"]).GROUP_STYLES.get(key, "primary"), "🔵 آبی")
+        current = STYLE_LABELS.get(GROUP_STYLES.get(key, "primary"), "🔵 آبی")
         kb.button(text=f"{label} · {current}", callback_data=f"btnstyle:pickg:{key}")
     kb.button(text="🔙 بازگشت", callback_data="settings:button_styles"); kb.adjust(1)
-    await query.message.edit_text("🎨 <b>انتخاب گروه</b>\\nگروه موردنظر را انتخاب کن:", reply_markup=kb.as_markup(), parse_mode="HTML")
+    await query.message.edit_text("🎨 <b>انتخاب گروه</b>\nگروه موردنظر را انتخاب کن:", reply_markup=kb.as_markup(), parse_mode="HTML")
     await query.answer()
 
 @router.callback_query(F.data == "btnstyle:buttons")
@@ -92,13 +92,12 @@ async def button_style_buttons(query: CallbackQuery) -> None:
     if not owner_only(query.from_user.id):
         await query.answer("فقط مالک ربات دسترسی دارد.", show_alert=True); return
     await load_button_styles()
-    from app.bot.styled_keyboard import BUTTON_STYLES
     kb = InlineKeyboardBuilder()
     for key, label in BUTTON_CHOICES.items():
         current = STYLE_LABELS.get(BUTTON_STYLES.get(key), "↪️ رنگ گروه")
         kb.button(text=f"{label} · {current}", callback_data=f"btnstyle:pickb:{list(BUTTON_CHOICES).index(key)}")
     kb.button(text="🔙 بازگشت", callback_data="settings:button_styles"); kb.adjust(1)
-    await query.message.edit_text("🔘 <b>انتخاب دکمه</b>\\nرنگ هر دکمه را جداگانه تنظیم کن:", reply_markup=kb.as_markup(), parse_mode="HTML")
+    await query.message.edit_text("🔘 <b>انتخاب دکمه</b>\nرنگ هر دکمه را جداگانه تنظیم کن:", reply_markup=kb.as_markup(), parse_mode="HTML")
     await query.answer()
 
 @router.callback_query(F.data.startswith("btnstyle:pickg:"))
@@ -135,7 +134,8 @@ async def set_group_style(query: CallbackQuery) -> None:
 async def set_individual_style(query: CallbackQuery) -> None:
     if not owner_only(query.from_user.id):
         await query.answer("فقط مالک ربات دسترسی دارد.", show_alert=True); return
-    _, _, key, style = query.data.split(":")
+    parts = query.data.split(":")
+    key, style = ":".join(parts[2:-1]), parts[-1]
     try: await save_button_style("button", key, style)
     except ValueError: await query.answer("تنظیم نامعتبر است.", show_alert=True); return
     await button_style_buttons(query)

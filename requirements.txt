@@ -1,4 +1,4 @@
-aiogram>=3.13,<4
+aiogram>=3.32,<4
 SQLAlchemy>=2.0,<3
 greenlet>=3,<4
 asyncpg>=0.29,<1
