@@ -18,7 +18,7 @@ async def report_summary(query: CallbackQuery) -> None:
     async with SessionLocal() as session:
         recipient_count = await session.scalar(select(func.count()).select_from(Recipient))
         eligible_count = await session.scalar(select(func.count()).select_from(Recipient).where(
-            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False)))
+            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)))
         campaign_count = await session.scalar(select(func.count()).select_from(Campaign))
         status_rows = (await session.execute(
             select(Delivery.status, func.count()).group_by(Delivery.status)
