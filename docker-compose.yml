@@ -38,6 +38,20 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
     restart: unless-stopped
+  backup:
+    build: .
+    command: python -m app.tools.backup --loop
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://mailcommander:${POSTGRES_PASSWORD}@postgres:5432/mailcommander
+      BACKUP_DIR: /backups
+      BACKUP_KEEP: ${BACKUP_KEEP:-8}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-21600}
+    volumes:
+      - ./backups:/backups
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
   postgres:
     image: postgres:16-alpine
     environment:
