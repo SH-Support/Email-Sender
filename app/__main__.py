@@ -10,6 +10,7 @@ from app.bot.handlers.recipients import router as recipients_router
 from app.bot.handlers.accounts import router as accounts_router
 from app.bot.handlers.campaigns import router as campaigns_router
 from app.bot.handlers.templates import router as templates_router
+from app.bot.handlers.security import router as security_router
 from app.core.config import settings
 
 
@@ -18,6 +19,7 @@ async def main() -> None:
     bot = Bot(token=settings.bot_token.get_secret_value())
     redis = Redis.from_url(settings.redis_url)
     dispatcher = Dispatcher(storage=RedisStorage(redis=redis))
+    dispatcher.include_router(security_router)
     dispatcher.include_router(templates_router)
     dispatcher.include_router(campaigns_router)
     dispatcher.include_router(accounts_router)
