@@ -4,22 +4,29 @@ from redis.asyncio import Redis
 
 def _quota_keys(account_id: int, now: float | None = None) -> tuple[str, str]:
     current = time.time() if now is None else now
-    hour_key = f"mail-quota:v2:{account_id}:hour:{int(current // 3600)}"
-    day_key = f"mail-quota:v2:{account_id}:day:{int(current // 86400)}"
+    hour_key = f"mail-quota:v3:{account_id}:hour:{int(current // 3600)}"
+    day_key = f"mail-quota:v3:{account_id}:day:{int(current // 86400)}"
     return hour_key, day_key
 
 
-async def allow_send(redis: Redis, *, account_id: int, per_hour: int, per_day: int) -> bool:
-    """Check successful-send counters without consuming quota for an attempt."""
-    hour_key, day_key = _quota_keys(account_id)
-    hour_count, day_count = await redis.mget(hour_key, day_key)
-    return int(hour_count or 0) < per_hour and int(day_count or 0) < per_day
+def seconds_until_quota_reset(*, per_hour: int, per_day: int, now: float | None = None) -> int:
+    """Return a bounded wait until the limiting UTC quota window resets."""
+    current = time.time() if now is None else now
+    hour_key_reset = (int(current // 3600) + 1) * 3600
+    day_key_reset = (int(current // 86400) + 1) * 86400
+    return max(1, int((day_key_reset if per_day <= 0 else hour_key_reset) - current))
 
 
-async def record_send_success(
+async def reserve_send_slot(
     redis: Redis, *, account_id: int, per_hour: int, per_day: int
 ) -> bool:
-    """Atomically count a confirmed successful delivery."""
+    """Atomically reserve one provider attempt before sending.
+
+    Attempts (including uncertain outcomes) consume quota. This prevents
+    concurrent workers from passing a check and exceeding the configured cap.
+    """
+    if per_hour < 1 or per_day < 1:
+        return False
     hour_key, day_key = _quota_keys(account_id)
     script = """
     local h = tonumber(redis.call('GET', KEYS[1]) or '0')
