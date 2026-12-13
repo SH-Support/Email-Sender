@@ -11,7 +11,7 @@ celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",
-    timezone=settings.app_timezone,
+    timezone=settings.app_timezone.strip(),
     enable_utc=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
