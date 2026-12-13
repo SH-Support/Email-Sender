@@ -160,7 +160,7 @@ async def review_campaign(query: CallbackQuery) -> None:
             return
         account = await session.get(EmailAccount, campaign.account_id)
         count = await session.scalar(select(func.count()).select_from(Recipient).where(
-            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False)))
+            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)))
     preview = escape(campaign.text_body[:700])
     schedule = campaign.scheduled_at.astimezone(ZoneInfo(settings.app_timezone)).strftime("%Y-%m-%d %H:%M") if campaign.scheduled_at else "بلافاصله پس از تأیید"
     body = (
