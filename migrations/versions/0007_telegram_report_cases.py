@@ -20,9 +20,11 @@ def upgrade() -> None:
         sa.Column("status", sa.String(length=30), nullable=False, server_default="draft"),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
-    op.create_index("ix_telegram_report_cases_reporter_telegram_id", "telegram_report_cases", ["reporter_telegram_id"])\n    op.create_index("ix_telegram_report_cases_created_at", "telegram_report_cases", ["created_at"])
+    op.create_index("ix_telegram_report_cases_reporter_telegram_id", "telegram_report_cases", ["reporter_telegram_id"])
+    op.create_index("ix_telegram_report_cases_created_at", "telegram_report_cases", ["created_at"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_telegram_report_cases_created_at", table_name="telegram_report_cases")\n    op.drop_index("ix_telegram_report_cases_reporter_telegram_id", table_name="telegram_report_cases")
+    op.drop_index("ix_telegram_report_cases_created_at", table_name="telegram_report_cases")
+    op.drop_index("ix_telegram_report_cases_reporter_telegram_id", table_name="telegram_report_cases")
     op.drop_table("telegram_report_cases")
