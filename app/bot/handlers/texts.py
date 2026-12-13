@@ -65,11 +65,11 @@ def _category_menu(category: str):
     if category == "texts":
         for key, (label, _) in DEFAULT_TEXTS.items():
             kb.button(text=label, callback_data=f"textedit:pick:{key}")
-        title = "📝 <b>مدیریت متن‌ها</b>\\nمتن موردنظر را انتخاب کن:"
+        title = "📝 <b>مدیریت متن‌ها</b>\nمتن موردنظر را انتخاب کن:"
     else:
         for callback, label in DEFAULT_BUTTONS.items():
             kb.button(text=label, callback_data=f"textedit:button:{callback}")
-        title = "🔘 <b>مدیریت دکمه‌ها</b>\\nدکمه موردنظر را برای تغییر نام انتخاب کن:"
+        title = "🔘 <b>مدیریت دکمه‌ها</b>\nدکمه موردنظر را برای تغییر نام انتخاب کن:"
     kb.button(text="🔙 بازگشت", callback_data="textedit:list")
     kb.adjust(1)
     return title, kb.as_markup()
@@ -96,7 +96,7 @@ async def list_texts(query: CallbackQuery, state: FSMContext):
         await query.answer("فقط مالک دسترسی دارد.", show_alert=True)
         return
     await state.clear()
-    await query.message.edit_text("⚙️ <b>ویرایش محتوای ربات</b>\\nیکی از بخش‌های زیر را انتخاب کن:", reply_markup=_menu(), parse_mode="HTML")
+    await query.message.edit_text("⚙️ <b>ویرایش محتوای ربات</b>\nیکی از بخش‌های زیر را انتخاب کن:", reply_markup=_menu(), parse_mode="HTML")
     await query.answer()
 
 
