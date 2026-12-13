@@ -19,11 +19,7 @@ router = Router()
 
 
 class AddSMTP(StatesGroup):
-    label = State()
     sender = State()
-    host = State()
-    port = State()
-    username = State()
     password = State()
 
 
@@ -33,20 +29,9 @@ async def add_smtp_start(query: CallbackQuery, state: FSMContext) -> None:
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     await state.clear()
-    await state.set_state(AddSMTP.label)
-    await query.message.answer("یک نام برای این حساب وارد کنید (مثلاً Gmail اصلی).")
-    await query.answer()
-
-
-@router.message(AddSMTP.label)
-async def add_label(message: Message, state: FSMContext) -> None:
-    label = (message.text or "").strip()
-    if not 2 <= len(label) <= 100:
-        await message.answer("نام باید بین ۲ تا ۱۰۰ نویسه باشد.")
-        return
-    await state.update_data(label=label)
     await state.set_state(AddSMTP.sender)
-    await message.answer("آدرس ایمیل فرستنده را وارد کنید.")
+    await query.message.answer("آدرس جیمیل خودت را وارد کن.")
+    await query.answer()
 
 
 @router.message(AddSMTP.sender)
@@ -54,63 +39,40 @@ async def add_sender(message: Message, state: FSMContext) -> None:
     try:
         email = validate_email(message.text or "", check_deliverability=False).normalized
     except EmailNotValidError:
-        await message.answer("ایمیل معتبر نیست. دوباره وارد کنید.")
+        await message.answer("ایمیل معتبر نیست. دوباره وارد کن.")
         return
-    await state.update_data(sender=email)
-    await state.set_state(AddSMTP.host)
-    await message.answer("آدرس سرور SMTP را وارد کنید (مثلاً smtp.gmail.com).")
-
-
-@router.message(AddSMTP.host)
-async def add_host(message: Message, state: FSMContext) -> None:
-    host = (message.text or "").strip()
-    if not host or len(host) > 255 or any(ch.isspace() for ch in host):
-        await message.answer("آدرس سرور معتبر نیست.")
+    if not email.lower().endswith("@gmail.com"):
+        await message.answer("فعلاً این روش فقط برای حساب‌های Gmail فعال است. یک آدرس @gmail.com وارد کن.")
         return
-    await state.update_data(host=host)
-    await state.set_state(AddSMTP.port)
-    await message.answer("پورت SMTP را وارد کنید (معمولاً 587 یا 465).")
-
-
-@router.message(AddSMTP.port)
-async def add_port(message: Message, state: FSMContext) -> None:
-    try:
-        port = int(message.text or "")
-        if not 1 <= port <= 65535:
-            raise ValueError
-    except ValueError:
-        await message.answer("پورت باید عددی بین ۱ تا ۶۵۵۳۵ باشد.")
-        return
-    await state.update_data(port=port, ssl=(port == 465))
-    await state.set_state(AddSMTP.username)
-    await message.answer("نام کاربری SMTP را وارد کنید (معمولاً همان ایمیل).")
-
-
-@router.message(AddSMTP.username)
-async def add_username(message: Message, state: FSMContext) -> None:
-    username = (message.text or "").strip()
-    if not username:
-        await message.answer("نام کاربری خالی است.")
-        return
-    await state.update_data(username=username)
+    await state.update_data(
+        label=email,
+        sender=email,
+        host="smtp.gmail.com",
+        port=465,
+        ssl=True,
+        username=email,
+    )
     await state.set_state(AddSMTP.password)
-    await message.answer("رمز اختصاصی برنامه یا SMTP credential را ارسال کنید؛ رمز اصلی ایمیل را وارد نکنید. پیام رمز پس از دریافت حذف خواهد شد.")
+    await message.answer(
+        "حالا App Password شانزده‌کاراکتری گوگل را وارد کن. رمز اصلی جیمیل را نفرست.\n"
+        "برای ساخت آن: https://myaccount.google.com/apppasswords"
+    )
 
 
 @router.message(AddSMTP.password)
 async def add_password(message: Message, state: FSMContext) -> None:
     if message.from_user.id != settings.owner_telegram_id:
         return
-    password = message.text or ""
+    password = (message.text or "").replace(" ", "")
     try:
         await message.delete()
     except Exception:
         pass
-    if len(password) < 8:
-        await message.answer("رمز واردشده کوتاه است؛ دوباره ارسال کنید یا /cancel بزنید.")
+    if len(password) != 16:
+        await message.answer("App Password گوگل باید ۱۶ کاراکتر باشد. دوباره ارسال کن یا /cancel بزن.")
         return
     data = await state.get_data()
-    smtp = SMTP(hostname=data["host"], port=data["port"], use_tls=data["ssl"], start_tls=not data["ssl"], timeout=15)
+    smtp = SMTP(hostname=data["host"], port=data["port"], use_tls=True, start_tls=False, timeout=15)
     try:
         await smtp.connect()
         await smtp.login(data["username"], password)
@@ -121,14 +83,17 @@ async def add_password(message: Message, state: FSMContext) -> None:
         except Exception:
             pass
         await state.clear()
-        await message.answer(f"❌ اتصال یا احراز هویت SMTP ناموفق بود: {type(exc).__name__}. اطلاعات حساب ذخیره نشد.")
+        await message.answer(
+            f"❌ اتصال یا احراز هویت Gmail ناموفق بود: {type(exc).__name__}. "
+            "حساب ذخیره نشد. اگر خطای اتصال/Timeout است، ممکن است Railway اتصال SMTP خروجی را محدود کرده باشد."
+        )
         return
     credentials = json.dumps({"username": data["username"], "password": password})
     async with SessionLocal() as session:
         account = EmailAccount(
             label=data["label"], provider="smtp", sender_email=data["sender"],
             smtp_host=data["host"], smtp_port=data["port"], smtp_username=data["username"],
-            use_starttls=not data["ssl"], use_ssl=data["ssl"],
+            use_starttls=False, use_ssl=True,
             encrypted_credentials=encrypt_secret(credentials), active=True,
         )
         session.add(account)
@@ -136,7 +101,7 @@ async def add_password(message: Message, state: FSMContext) -> None:
         await write_audit(session, actor=message.from_user.id, action="email_account.created", target_type="email_account", target_id=str(account.id))
         await session.commit()
     await state.clear()
-    await message.answer("✅ اتصال SMTP تأیید شد و حساب با رمزنگاری ذخیره شد.", reply_markup=section_menu("accounts"))
+    await message.answer("✅ حساب Gmail با موفقیت متصل و رمز آن به‌صورت رمزنگاری‌شده ذخیره شد.", reply_markup=section_menu("accounts"))
 
 
 @router.callback_query(F.data == "account:list")
