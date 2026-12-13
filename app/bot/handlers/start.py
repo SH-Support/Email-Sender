@@ -1,6 +1,7 @@
 from aiogram import Router
 from aiogram.filters import CommandStart
 from aiogram.types import Message
+from app.bot.keyboards import main_menu
 from app.core.config import settings
 
 router = Router()
@@ -12,7 +13,8 @@ async def start_handler(message: Message) -> None:
         return
     await message.answer(
         "✉️ <b>Mail Commander</b>\n\n"
-        "زیرساخت اولیه فعال است. ارسال ایمیل تا زمان تکمیل اتصال امن حساب، ثبت رضایت گیرندگان "
-        "و تأیید نهایی کمپین غیرفعال است.",
+        "به مرکز مدیریت خوش آمدید. از منوی زیر بخش موردنظر را انتخاب کنید.\n"
+        "ارسال کمپین تا زمان اتصال حساب و تأیید نهایی، غیرفعال است.",
+        reply_markup=main_menu(),
         parse_mode="HTML",
     )
