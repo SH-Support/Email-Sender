@@ -48,7 +48,7 @@ services:
       BACKUP_KEEP: ${BACKUP_KEEP:-8}
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-21600}
     volumes:
-      - ./backups:/backups
+      - mail_commander_backups:/backups
     depends_on:
       migrate: { condition: service_completed_successfully }
     restart: unless-stopped
