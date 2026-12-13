@@ -21,7 +21,12 @@ def section_menu(section: str) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     actions = {
         "accounts": [("➕ افزودن حساب SMTP", "account:add_smtp"), ("📋 فهرست حساب‌ها", "account:list")],
-        "recipients": [("➕ افزودن گیرنده", "recipient:add"), ("📋 فهرست گیرندگان", "recipient:list")],
+        "recipients": [
+            ("➕ افزودن گیرنده", "recipient:add"),
+            ("📋 فهرست گیرندگان", "recipient:list"),
+            ("📥 ورود CSV", "recipient:import"),
+            ("📤 خروجی CSV", "recipient:export"),
+        ],
         "campaigns": [("➕ ساخت کمپین", "campaign:create"), ("📋 کمپین‌ها", "campaign:list")],
         "templates": [("➕ قالب جدید", "template:add"), ("📋 قالب‌ها", "template:list")],
         "reports": [("📊 آمار ارسال", "report:summary"), ("🧾 گزارش خطاها", "report:errors")],
