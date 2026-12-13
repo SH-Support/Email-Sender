@@ -1,6 +1,8 @@
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from html import escape
+import secrets
+from email_validator import EmailNotValidError, validate_email
 from aiogram import Router, F
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -22,6 +24,8 @@ class CampaignWizard(StatesGroup):
     body = State()
     duration = State()
     count = State()
+    recipients = State()
+    new_email = State()
 
 async def _account_keyboard(state: FSMContext, accounts: list[EmailAccount]):
     data = await state.get_data()
@@ -86,8 +90,132 @@ async def campaign_accounts_done(query: CallbackQuery, state: FSMContext) -> Non
     if not ids:
         await query.answer("حداقل یک حساب انتخاب کن.", show_alert=True)
         return
+    await state.set_state(CampaignWizard.recipients)
+    await state.update_data(selected_recipient_ids=[])
+    async with SessionLocal() as session:
+        recipients = list((await session.scalars(select(Recipient).where(
+            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False),
+            Recipient.consent_source.is_not(None)).order_by(Recipient.email))).all())
+    await query.message.answer("مرحله ۲ — گیرنده‌ها را انتخاب کن یا ایمیل جدید اضافه کن:",
+        reply_markup=await _recipient_keyboard(state, recipients))
+    await query.answer()
+
+async def _recipient_keyboard(state: FSMContext, recipients: list[Recipient]):
+    data = await state.get_data()
+    selected = set(data.get("selected_recipient_ids", []))
+    kb = InlineKeyboardBuilder()
+    for recipient in recipients:
+        kb.button(text=f"{'✅' if recipient.id in selected else '▫️'} {recipient.email}",
+                  callback_data=f"campaign:rtoggle:{recipient.id}")
+    kb.button(text="➕ افزودن ایمیل جدید", callback_data="campaign:radd")
+    kb.button(text="ادامه ➡️", callback_data="campaign:rdone")
+    kb.button(text="🔙 بازگشت به فرستنده‌ها", callback_data="campaign:back_senders")
+    kb.button(text="🏠 منوی اصلی", callback_data="menu:home")
+    kb.adjust(1)
+    return kb.as_markup()
+
+@router.callback_query(F.data.startswith("campaign:rtoggle:"))
+async def campaign_toggle_recipient(query: CallbackQuery, state: FSMContext):
+    rid = int(query.data.rsplit(":", 1)[1])
+    async with SessionLocal() as session:
+        recipient = await session.get(Recipient, rid)
+        rows = list((await session.scalars(select(Recipient).where(
+            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False),
+            Recipient.consent_source.is_not(None)).order_by(Recipient.email))).all())
+    if recipient is None or not recipient.consented or recipient.unsubscribed or not recipient.consent_source:
+        await query.answer("گیرنده واجد شرایط نیست.", show_alert=True); return
+    data = await state.get_data()
+    ids = set(data.get("selected_recipient_ids", []))
+    ids.remove(rid) if rid in ids else ids.add(rid)
+    await state.update_data(selected_recipient_ids=sorted(ids))
+    await query.message.edit_reply_markup(reply_markup=await _recipient_keyboard(state, rows))
+    await query.answer()
+
+@router.callback_query(F.data == "campaign:radd")
+async def campaign_recipient_add(query: CallbackQuery, state: FSMContext):
+    await state.set_state(CampaignWizard.new_email)
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🔙 بازگشت", callback_data="campaign:back_recipients")
+    kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await query.message.answer("آدرس ایمیل جدید را وارد کن:", reply_markup=kb.as_markup())
+    await query.answer()
+
+@router.message(CampaignWizard.new_email)
+async def campaign_new_email(message: Message, state: FSMContext):
+    try:
+        email = validate_email(message.text or "", check_deliverability=False).normalized
+    except EmailNotValidError:
+        await message.answer("آدرس ایمیل معتبر نیست؛ دوباره وارد کن."); return
+    await state.update_data(new_recipient_email=email)
+    kb = InlineKeyboardBuilder()
+    kb.button(text="✅ بله، رضایت صریح دارد", callback_data="campaign:rconsent_yes")
+    kb.button(text="❌ خیر", callback_data="campaign:rconsent_no")
+    kb.button(text="🔙 بازگشت", callback_data="campaign:back_recipients")
+    kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await message.answer(f"آیا {email} صراحتاً دریافت ایمیل را پذیرفته است؟", reply_markup=kb.as_markup())
+
+@router.callback_query(F.data.in_({"campaign:rconsent_yes", "campaign:rconsent_no"}))
+async def campaign_new_consent(query: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    if query.data.endswith("_no"):
+        await state.set_state(CampaignWizard.recipients)
+        await query.message.answer("گیرنده اضافه نشد.")
+        await query.answer(); return
+    email = data.get("new_recipient_email")
+    if not email:
+        await query.answer("آدرس پیدا نشد.", show_alert=True); return
+    async with SessionLocal() as session:
+        recipient = await session.scalar(select(Recipient).where(Recipient.email == email))
+        if recipient is not None and recipient.unsubscribed:
+            await query.answer("این آدرس قبلاً لغو اشتراک کرده و قابل فعال‌سازی نیست.", show_alert=True); return
+        if recipient is None:
+            recipient = Recipient(email=email, consented=True, unsubscribed=False,
+                consent_source="admin_confirmed_opt_in", consented_at=datetime.now(timezone.utc),
+                unsubscribe_token=secrets.token_urlsafe(32))
+            session.add(recipient); await session.flush()
+        elif not recipient.consented:
+            recipient.consented = True
+            recipient.consent_source = "admin_confirmed_opt_in"
+            recipient.consented_at = datetime.now(timezone.utc)
+        rid = recipient.id
+        rows = list((await session.scalars(select(Recipient).where(
+            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False),
+            Recipient.consent_source.is_not(None)).order_by(Recipient.email))).all())
+        await session.commit()
+    ids = set(data.get("selected_recipient_ids", [])); ids.add(rid)
+    await state.update_data(selected_recipient_ids=sorted(ids))
+    await state.set_state(CampaignWizard.recipients)
+    await query.message.answer(f"✅ {email} ثبت و انتخاب شد.",
+        reply_markup=await _recipient_keyboard(state, rows))
+    await query.answer()
+
+@router.callback_query(F.data == "campaign:rdone")
+async def campaign_recipients_done(query: CallbackQuery, state: FSMContext):
+    if not (await state.get_data()).get("selected_recipient_ids"):
+        await query.answer("حداقل یک گیرنده انتخاب کن.", show_alert=True); return
     await state.set_state(CampaignWizard.subject)
-    await query.message.answer("مرحله ۲ از ۵ — موضوع ایمیل (Subject) را وارد کن:")
+    kb = InlineKeyboardBuilder(); kb.button(text="🔙 بازگشت به گیرنده‌ها", callback_data="campaign:back_recipients"); kb.button(text="🏠 منوی اصلی", callback_data="menu:home"); kb.adjust(1)
+    await query.message.answer("مرحله ۳ — موضوع ایمیل را وارد کن:", reply_markup=kb.as_markup())
+    await query.answer()
+
+@router.callback_query(F.data == "campaign:back_recipients")
+async def campaign_back_recipients(query: CallbackQuery, state: FSMContext):
+    await state.set_state(CampaignWizard.recipients)
+    async with SessionLocal() as session:
+        rows = list((await session.scalars(select(Recipient).where(
+            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False),
+            Recipient.consent_source.is_not(None)).order_by(Recipient.email))).all())
+    await query.message.answer("گیرنده‌ها را انتخاب کن:", reply_markup=await _recipient_keyboard(state, rows))
+    await query.answer()
+
+@router.callback_query(F.data == "campaign:back_senders")
+async def campaign_back_senders(query: CallbackQuery, state: FSMContext):
+    await state.set_state(None)
+    async with SessionLocal() as session:
+        rows = list((await session.scalars(select(EmailAccount).where(
+            EmailAccount.active.is_(True)).order_by(EmailAccount.id))).all())
+    await query.message.answer("حساب‌های فرستنده را انتخاب کن:",
+        reply_markup=await _account_keyboard(state, rows))
     await query.answer()
 
 @router.message(CampaignWizard.subject)
@@ -138,6 +266,9 @@ async def campaign_count(message: Message, state: FSMContext) -> None:
         return
     data = await state.get_data()
     account_ids = data["selected_account_ids"]
+    recipient_ids = data.get("selected_recipient_ids", [])
+    if not recipient_ids:
+        await message.answer("گیرنده‌ای انتخاب نشده است."); await state.clear(); return
     async with SessionLocal() as session:
         active = list((await session.scalars(select(EmailAccount).where(
             EmailAccount.id.in_(account_ids), EmailAccount.active.is_(True)))).all())
@@ -146,14 +277,14 @@ async def campaign_count(message: Message, state: FSMContext) -> None:
             await state.clear()
             return
         campaign = Campaign(name=f"Campaign {datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}",
-            account_id=account_ids[0], selected_account_ids=account_ids, target_count=count,
+            account_id=account_ids[0], selected_account_ids=account_ids, selected_recipient_ids=recipient_ids, target_count=count,
             duration_seconds=data["duration_seconds"], subject=data["subject"], text_body=data["body"],
             html_body=None, scheduled_at=None, status=CampaignStatus.DRAFT)
         session.add(campaign)
         await session.flush()
         await write_audit(session, actor=message.from_user.id, action="campaign.draft_created",
             target_type="campaign", target_id=str(campaign.id),
-            details={"sender_accounts": account_ids, "target_count": count, "duration_seconds": data["duration_seconds"]})
+            details={"sender_accounts": account_ids, "recipient_ids": recipient_ids, "target_count": count, "duration_seconds": data["duration_seconds"]})
         campaign_id = campaign.id
         await session.commit()
     await state.clear()
@@ -177,7 +308,8 @@ async def review_campaign(query: CallbackQuery) -> None:
         account_ids = campaign.selected_account_ids or [campaign.account_id]
         accounts = list((await session.scalars(select(EmailAccount).where(EmailAccount.id.in_(account_ids)))).all())
         count = await session.scalar(select(func.count()).select_from(Recipient).where(
-            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)))
+            Recipient.id.in_(campaign.selected_recipient_ids or []), Recipient.consented.is_(True),
+            Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)))
         count = min(count or 0, campaign.target_count or (count or 0))
     preview = escape(campaign.text_body[:700])
     schedule = campaign.scheduled_at.astimezone(ZoneInfo(settings.app_timezone)).strftime("%Y-%m-%d %H:%M") if campaign.scheduled_at else "بلافاصله پس از تأیید"
@@ -221,8 +353,8 @@ async def approve_campaign(query: CallbackQuery) -> None:
             await query.answer("یکی از حساب‌های فرستنده فعال نیست.", show_alert=True)
             return
         recipients = list((await session.scalars(select(Recipient).where(
-            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False),
-            Recipient.consent_source.is_not(None)).order_by(Recipient.id).limit(campaign.target_count or settings.max_recipients_per_campaign))).all())
+            Recipient.id.in_(campaign.selected_recipient_ids or []), Recipient.consented.is_(True),
+            Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)).order_by(Recipient.id).limit(campaign.target_count or settings.max_recipients_per_campaign))).all())
         recipient_count = len(recipients)
         if not recipients:
             await query.answer("گیرنده واجد شرایطی وجود ندارد.", show_alert=True)
