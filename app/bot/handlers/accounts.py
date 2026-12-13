@@ -9,10 +9,11 @@ from aiosmtplib import SMTP
 
 from app.bot.keyboards import section_menu
 from app.core.config import settings
-from app.core.security import encrypt_secret
+from app.core.security import encrypt_secret, decrypt_secret
 from app.database.models import EmailAccount
 from app.database.session import SessionLocal
 from app.services.audit import write_audit
+from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 router = Router()
 
@@ -147,7 +148,62 @@ async def list_accounts(query: CallbackQuery) -> None:
         rows = list((await session.scalars(select(EmailAccount).order_by(EmailAccount.id.desc()))).all())
     body = "📮 <b>حساب‌های ایمیل</b>\n\n"
     body += "\n".join(f"{'🟢' if a.active else '⚪'} {a.label} — {a.sender_email} ({a.provider})" for a in rows) if rows else "هنوز حسابی ثبت نشده است."
-    await query.message.edit_text(body, reply_markup=section_menu("accounts"), parse_mode="HTML")
+    kb = InlineKeyboardBuilder()
+    for account in rows:
+        kb.button(text=f"🔌 تست {account.label[:20]}", callback_data=f"account:test:{account.id}")
+        if account.active:
+            kb.button(text=f"⏸ غیرفعال‌سازی {account.label[:18]}", callback_data=f"account:disable:{account.id}")
+    kb.button(text="🔙 بازگشت", callback_data="menu:home")
+    kb.adjust(1)
+    await query.message.edit_text(body, reply_markup=kb.as_markup(), parse_mode="HTML")
+    await query.answer()
+
+
+@router.callback_query(F.data.startswith("account:test:"))
+async def test_account(query: CallbackQuery) -> None:
+    if query.from_user.id != settings.owner_telegram_id:
+        await query.answer("دسترسی مجاز نیست", show_alert=True)
+        return
+    account_id = int(query.data.rsplit(":", 1)[1])
+    async with SessionLocal() as session:
+        account = await session.get(EmailAccount, account_id)
+        if account is None or not account.active:
+            await query.answer("حساب فعال پیدا نشد.", show_alert=True)
+            return
+        data = json.loads(decrypt_secret(account.encrypted_credentials))
+        smtp = SMTP(hostname=account.smtp_host, port=account.smtp_port,
+            use_tls=account.use_ssl, start_tls=account.use_starttls, timeout=15)
+        try:
+            await smtp.connect()
+            await smtp.login(data["username"], data["password"])
+            await smtp.quit()
+            result = "اتصال و احراز هویت موفق بود."
+        except Exception as exc:
+            try:
+                await smtp.quit()
+            except Exception:
+                pass
+            result = f"اتصال ناموفق بود: {type(exc).__name__}"
+    await query.message.answer(f"🔌 {account.label}: {result}")
+    await query.answer()
+
+
+@router.callback_query(F.data.startswith("account:disable:"))
+async def disable_account(query: CallbackQuery) -> None:
+    if query.from_user.id != settings.owner_telegram_id:
+        await query.answer("دسترسی مجاز نیست", show_alert=True)
+        return
+    account_id = int(query.data.rsplit(":", 1)[1])
+    async with SessionLocal() as session:
+        account = await session.get(EmailAccount, account_id)
+        if account is None:
+            await query.answer("حساب پیدا نشد.", show_alert=True)
+            return
+        account.active = False
+        await write_audit(session, actor=query.from_user.id, action="email_account.disabled",
+            target_type="email_account", target_id=str(account_id))
+        await session.commit()
+    await query.message.answer(f"حساب #{account_id} غیرفعال شد.")
     await query.answer()
 
 
