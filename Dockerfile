@@ -5,6 +5,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev p
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
-RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
+RUN useradd --create-home --uid 10001 appuser && mkdir -p /backups && chown -R appuser:appuser /app /backups
 USER appuser
 CMD ["python", "-m", "app"]
