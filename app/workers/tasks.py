@@ -45,7 +45,8 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 delivery = await session.scalar(select(Delivery).where(
                     Delivery.campaign_id == campaign_id,
                     Delivery.status == "queued",
-                , Delivery.scheduled_for <= datetime.now(timezone.utc)).order_by(Delivery.scheduled_for, Delivery.id).limit(1).with_for_update(skip_locked=True))
+                    or_(Delivery.scheduled_for.is_(None), Delivery.scheduled_for <= datetime.now(timezone.utc)),
+                ).order_by(Delivery.scheduled_for, Delivery.id).limit(1).with_for_update(skip_locked=True))
                 if delivery is None:
                     break
                 recipient = await session.get(Recipient, delivery.recipient_id)
