@@ -1,5 +1,6 @@
 from aiogram import Router, F
 from aiogram.types import CallbackQuery
+from aiogram.fsm.context import FSMContext
 from sqlalchemy import func, select
 
 from app.bot.keyboards import main_menu, section_menu
@@ -23,19 +24,21 @@ TITLES = {
 
 
 @router.callback_query(F.data == "menu:home")
-async def home(query: CallbackQuery) -> None:
+async def home(query: CallbackQuery, state: FSMContext) -> None:
     if not await is_admin(query.from_user.id):
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
+    await state.clear()
     await query.message.edit_text("✉️ <b>Mail Commander</b>\nمدیریت سامانه ارسال ایمیل", reply_markup=main_menu(), parse_mode="HTML")
     await query.answer()
 
 
 @router.callback_query(F.data.startswith("menu:"))
-async def open_section(query: CallbackQuery) -> None:
+async def open_section(query: CallbackQuery, state: FSMContext) -> None:
     section = query.data.split(":", 1)[1]
     if section == "home":
         return
+    await state.clear()
     if section in {"accounts", "security", "settings"}:
         allowed = query.from_user.id == settings.owner_telegram_id
     elif section in {"campaigns", "templates"}:
