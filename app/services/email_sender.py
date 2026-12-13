@@ -23,15 +23,22 @@ async def send_message(
     subject: str,
     text_body: str,
     html_body: str | None = None,
+    unsubscribe_url: str,
     timeout: float = 25.0,
 ) -> str:
+    if not unsubscribe_url.startswith("https://"):
+        raise ValueError("A public HTTPS unsubscribe URL is required before campaign delivery.")
     message = EmailMessage()
     message["From"] = formataddr((sender_name, sender_email))
     message["To"] = recipient_email
     message["Subject"] = subject
-    message.set_content(text_body)
+    message["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+    message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    message.set_content(f"{text_body}\n\nلغو عضویت: {unsubscribe_url}")
     if html_body:
-        message.add_alternative(html_body, subtype="html")
+        safe_url = unsubscribe_url.replace("&", "&amp;").replace('"', "&quot;")
+        html = html_body + f'<hr><p><a href="{safe_url}">لغو عضویت</a></p>'
+        message.add_alternative(html, subtype="html")
     await aiosmtplib.send(
         message,
         hostname=config.host,
