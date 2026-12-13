@@ -93,7 +93,7 @@ async def add_username(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(username=username)
     await state.set_state(AddSMTP.password)
-    await message.answer("رمز اختصاصی برنامه یا SMTP credential را ارسال کنید؛ رمز اصلی ایمیل را وارد نکنید.")
+    await message.answer("رمز اختصاصی برنامه یا SMTP credential را ارسال کنید؛ رمز اصلی ایمیل را وارد نکنید. پیام رمز پس از دریافت حذف خواهد شد.")
 
 
 @router.message(AddSMTP.password)
@@ -101,17 +101,15 @@ async def add_password(message: Message, state: FSMContext) -> None:
     if message.from_user.id != settings.owner_telegram_id:
         return
     password = message.text or ""
+    try:
+        await message.delete()
+    except Exception:
+        pass
     if len(password) < 8:
         await message.answer("رمز واردشده کوتاه است؛ دوباره ارسال کنید یا /cancel بزنید.")
         return
     data = await state.get_data()
-    smtp = SMTP(
-        hostname=data["host"],
-        port=data["port"],
-        use_tls=data["ssl"],
-        start_tls=not data["ssl"],
-        timeout=15,
-    )
+    smtp = SMTP(hostname=data["host"], port=data["port"], use_tls=data["ssl"], start_tls=not data["ssl"], timeout=15)
     try:
         await smtp.connect()
         await smtp.login(data["username"], password)
@@ -128,10 +126,9 @@ async def add_password(message: Message, state: FSMContext) -> None:
     async with SessionLocal() as session:
         account = EmailAccount(
             label=data["label"], provider="smtp", sender_email=data["sender"],
-            smtp_host=data["host"], smtp_port=data["port"],
-            smtp_username=data["username"], use_starttls=not data["ssl"],
-            use_ssl=data["ssl"], encrypted_credentials=encrypt_secret(credentials),
-            active=True,
+            smtp_host=data["host"], smtp_port=data["port"], smtp_username=data["username"],
+            use_starttls=not data["ssl"], use_ssl=data["ssl"],
+            encrypted_credentials=encrypt_secret(credentials), active=True,
         )
         session.add(account)
         await session.flush()
