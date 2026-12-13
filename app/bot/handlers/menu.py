@@ -3,7 +3,7 @@ from aiogram.types import CallbackQuery
 from aiogram.fsm.context import FSMContext
 from sqlalchemy import func, select
 
-from app.bot.keyboards import main_menu, section_menu
+from app.bot.keyboards import main_menu, section_menu, settings_menu
 from app.core.config import settings
 from app.database.models import Campaign, EmailAccount, Recipient
 from app.database.session import SessionLocal
@@ -30,7 +30,7 @@ async def home(query: CallbackQuery, state: FSMContext) -> None:
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     await state.clear()
-    await query.message.edit_text(await get_bot_text("home"), reply_markup=main_menu(), parse_mode="HTML")
+    await query.message.edit_text(await get_bot_text("home"), reply_markup=await main_menu(), parse_mode="HTML")
     await query.answer()
 
 
@@ -40,7 +40,7 @@ async def open_section(query: CallbackQuery, state: FSMContext) -> None:
     if section == "home":
         return
     await state.clear()
-    if section in {"accounts", "security", "settings"}:
+    if section in {"accounts", "settings"}:
         allowed = query.from_user.id == settings.owner_telegram_id
     elif section in {"campaigns", "templates"}:
         allowed = await has_permission(query.from_user.id, "campaigns")
@@ -52,6 +52,10 @@ async def open_section(query: CallbackQuery, state: FSMContext) -> None:
         allowed = await is_admin(query.from_user.id)
     if not allowed:
         await query.answer("برای این بخش مجوز ندارید.", show_alert=True)
+        return
+    if section == "settings":
+        await query.message.edit_text(await get_bot_text("settings"), reply_markup=await settings_menu(), parse_mode="HTML")
+        await query.answer()
         return
     if section == "dashboard":
         async with SessionLocal() as session:
