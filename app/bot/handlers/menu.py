@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.database.models import Campaign, EmailAccount, Recipient
 from app.database.session import SessionLocal
 from app.services.permissions import has_permission, is_admin
+from app.bot.handlers.texts import get_bot_text
 
 router = Router()
 TITLES = {
