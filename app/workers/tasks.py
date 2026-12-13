@@ -148,6 +148,7 @@ async def _dispatch_due_campaigns() -> int:
                 exists(select(Delivery.id).where(
                     Delivery.campaign_id == Campaign.id,
                     Delivery.status == "queued",
+                    or_(Delivery.scheduled_for.is_(None), Delivery.scheduled_for <= now),
                 )),
                 exists(select(Delivery.id).where(
                     Delivery.campaign_id == Campaign.id,
