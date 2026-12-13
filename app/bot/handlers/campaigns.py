@@ -1,6 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from html import escape
+import logging
 import secrets
 from email_validator import EmailNotValidError, validate_email
 from aiogram import Router, F
@@ -18,6 +19,7 @@ from app.workers.tasks import send_campaign
 from app.services.permissions import has_permission
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 class CampaignWizard(StatesGroup):
     subject = State()
@@ -406,13 +408,28 @@ async def approve_campaign(query: CallbackQuery) -> None:
     if not scheduled_for_later:
         try:
             send_campaign.delay(campaign_id)
-        except Exception:
+        except Exception as exc:
+            logger.exception(
+                "Failed to enqueue campaign task",
+                extra={"campaign_id": campaign_id, "telegram_user_id": query.from_user.id},
+            )
             async with SessionLocal() as session:
                 campaign = await session.get(Campaign, campaign_id)
                 if campaign:
                     campaign.status = CampaignStatus.FAILED
                     await session.commit()
-            await query.answer("صف ارسال در دسترس نیست؛ کمپین متوقف شد.", show_alert=True)
+            # Keep technical details in Railway logs; show only a safe diagnostic category to the admin.
+            error_name = type(exc).__name__
+            await query.answer(
+                f"صف ارسال در دسترس نیست ({error_name}). جزئیات در لاگ سرویس bot ثبت شد.",
+                show_alert=True,
+            )
+            await query.message.answer(
+                f"❌ کمپین #{campaign_id} به صف ارسال اضافه نشد.\n"
+                f"نوع خطا: <code>{escape(error_name)}</code>\n"
+                "برای بررسی، لاگ سرویس bot در Railway را ببین.",
+                parse_mode="HTML",
+            )
             return
     await query.message.answer(
         f"✅ کمپین #{campaign_id} تأیید شد.\nگیرندگان: {recipient_count}\n"
@@ -519,13 +536,17 @@ async def resume_campaign(query: CallbackQuery) -> None:
         await session.commit()
     try:
         send_campaign.delay(campaign_id)
-    except Exception:
+    except Exception as exc:
+        logger.exception(
+            "Failed to re-enqueue resumed campaign",
+            extra={"campaign_id": campaign_id, "telegram_user_id": query.from_user.id},
+        )
         async with SessionLocal() as session:
             campaign = await session.get(Campaign, campaign_id)
             if campaign:
                 campaign.status = CampaignStatus.PAUSED
                 await session.commit()
-        await query.answer("صف ارسال در دسترس نیست.", show_alert=True)
+        await query.answer(f"صف ارسال در دسترس نیست ({type(exc).__name__}).", show_alert=True)
         return
     await query.message.answer(f"▶️ ارسال کمپین #{campaign_id} ادامه یافت.")
     await query.answer()
