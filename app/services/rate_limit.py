@@ -4,8 +4,8 @@ from redis.asyncio import Redis
 
 def _quota_keys(account_id: int, now: float | None = None) -> tuple[str, str]:
     current = time.time() if now is None else now
-    hour_key = f"mail-quota:v3:{account_id}:hour:{int(current // 3600)}"
-    day_key = f"mail-quota:v3:{account_id}:day:{int(current // 86400)}"
+    hour_key = f"mail-quota:v2:{account_id}:hour:{int(current // 3600)}"
+    day_key = f"mail-quota:v2:{account_id}:day:{int(current // 86400)}"
     return hour_key, day_key
 
 
