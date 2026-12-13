@@ -1,10 +1,17 @@
 services:
+  migrate:
+    build: .
+    command: alembic upgrade head
+    env_file: .env
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
   bot:
     build: .
     command: python -m app
     env_file: .env
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
     restart: unless-stopped
   worker:
@@ -12,7 +19,7 @@ services:
     command: celery -A app.workers.celery_app:celery_app worker --loglevel=INFO
     env_file: .env
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
     restart: unless-stopped
   beat:
@@ -20,7 +27,7 @@ services:
     command: celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
     env_file: .env
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
     restart: unless-stopped
   postgres:
