@@ -1,7 +1,7 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import json
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_, exists
 from redis.asyncio import Redis
 from aiosmtplib.errors import SMTPException, SMTPResponseException
 from app.core.config import settings
@@ -34,8 +34,12 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
             smtp = SMTPSettings(host=account.smtp_host or "", port=account.smtp_port or 587,
                 username=credentials["username"], password=credentials["password"],
                 use_starttls=account.use_starttls, use_ssl=account.use_ssl)
+            stale_before = datetime.now(timezone.utc) - timedelta(minutes=2)
             stuck = list((await session.scalars(select(Delivery).where(
-                Delivery.campaign_id == campaign_id, Delivery.status == "sending"))).all())
+                Delivery.campaign_id == campaign_id,
+                Delivery.status == "sending",
+                Delivery.attempted_at < stale_before,
+            ).with_for_update(skip_locked=True))).all())
             for delivery in stuck:
                 delivery.status = "uncertain"
                 delivery.error_code = "worker_interrupted"
@@ -47,8 +51,9 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 if campaign is None or campaign.status != CampaignStatus.RUNNING:
                     break
                 delivery = await session.scalar(select(Delivery).where(
-                    Delivery.campaign_id == campaign_id, Delivery.status == "queued"
-                ).order_by(Delivery.id).limit(1))
+                    Delivery.campaign_id == campaign_id,
+                    Delivery.status == "queued",
+                ).order_by(Delivery.id).limit(1).with_for_update(skip_locked=True))
                 if delivery is None:
                     break
                 recipient = await session.get(Recipient, delivery.recipient_id)
@@ -114,14 +119,29 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
 
 async def _dispatch_due_campaigns() -> int:
     now = datetime.now(timezone.utc)
+    stale_before = now - timedelta(minutes=2)
     async with SessionLocal() as session:
-        due = list((await session.scalars(select(Campaign).where(
+        scheduled = list((await session.scalars(select(Campaign).where(
             Campaign.status == CampaignStatus.SCHEDULED,
             Campaign.approved_at.is_not(None),
             Campaign.scheduled_at <= now,
         ).with_for_update(skip_locked=True).limit(50))).all())
-        ids = [campaign.id for campaign in due]
-        for campaign in due:
+        recoverable = list((await session.scalars(select(Campaign).where(
+            Campaign.status == CampaignStatus.RUNNING,
+            or_(
+                exists(select(Delivery.id).where(
+                    Delivery.campaign_id == Campaign.id,
+                    Delivery.status == "queued",
+                )),
+                exists(select(Delivery.id).where(
+                    Delivery.campaign_id == Campaign.id,
+                    Delivery.status == "sending",
+                    Delivery.attempted_at < stale_before,
+                )),
+            ),
+        ).with_for_update(skip_locked=True).limit(50))).all())
+        ids = list(dict.fromkeys([campaign.id for campaign in scheduled + recoverable]))
+        for campaign in scheduled:
             campaign.status = CampaignStatus.RUNNING
         await session.commit()
     dispatched = 0
@@ -130,11 +150,8 @@ async def _dispatch_due_campaigns() -> int:
             send_campaign.delay(campaign_id)
             dispatched += 1
         except Exception:
-            async with SessionLocal() as session:
-                campaign = await session.get(Campaign, campaign_id)
-                if campaign:
-                    campaign.status = CampaignStatus.FAILED
-                    await session.commit()
+            # Leave RUNNING campaigns recoverable; the next beat tick retries enqueueing.
+            pass
     return dispatched
 
 @celery_app.task(name="mail_commander.healthcheck")
