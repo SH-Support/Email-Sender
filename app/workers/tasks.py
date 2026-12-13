@@ -30,7 +30,11 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
     try:
         async with SessionLocal() as session:
             campaign = await session.get(Campaign, campaign_id)
-            if campaign is None or campaign.status != CampaignStatus.RUNNING:
+            if campaign is None:
+                logger.warning("Campaign task skipped: campaign_id=%s reason=not_found", campaign_id)
+                return counts
+            if campaign.status != CampaignStatus.RUNNING:
+                logger.info("Campaign task skipped: campaign_id=%s status=%s", campaign_id, campaign.status)
                 return counts
             # Sender accounts are selected per delivery, allowing round-robin multi-account campaigns.
             stale_before = datetime.now(timezone.utc) - timedelta(minutes=2)
@@ -55,6 +59,16 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                     or_(Delivery.scheduled_for.is_(None), Delivery.scheduled_for <= datetime.now(timezone.utc)),
                 ).order_by(Delivery.scheduled_for, Delivery.id).limit(1).with_for_update(skip_locked=True))
                 if delivery is None:
+                    status_rows = await session.execute(
+                        select(Delivery.status, func.count())
+                        .where(Delivery.campaign_id == campaign_id)
+                        .group_by(Delivery.status)
+                    )
+                    status_summary = {str(status): int(total) for status, total in status_rows.all()}
+                    logger.info(
+                        "No due queued deliveries: campaign_id=%s delivery_statuses=%s",
+                        campaign_id, status_summary,
+                    )
                     break
                 recipient = await session.get(Recipient, delivery.recipient_id)
                 if recipient is None or not recipient.consented or recipient.unsubscribed or not recipient.consent_source:
@@ -148,6 +162,7 @@ async def _process_campaign(campaign_id: int) -> dict[str, int]:
                 if not remaining:
                     campaign.status = CampaignStatus.COMPLETED
                 await session.commit()
+        logger.info("Campaign processing finished: campaign_id=%s counts=%s", campaign_id, counts)
         return counts
     finally:
         await redis.aclose()
