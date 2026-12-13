@@ -27,6 +27,11 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL must be a PostgreSQL URL")
         return value
 
+    @field_validator("app_timezone")
+    @classmethod
+    def normalize_app_timezone(cls, value: str) -> str:
+        return value.strip() or "UTC"
+
     @field_validator("public_base_url")
     @classmethod
     def validate_public_base_url(cls, value: str) -> str:
