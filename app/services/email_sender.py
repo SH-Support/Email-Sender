@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from email.message import EmailMessage
-from email.utils import formataddr
+from email.utils import formataddr, make_msgid
 import aiosmtplib
 
 
@@ -32,21 +32,16 @@ async def send_message(
     message["From"] = formataddr((sender_name, sender_email))
     message["To"] = recipient_email
     message["Subject"] = subject
+    message["Message-ID"] = make_msgid()
     message["List-Unsubscribe"] = f"<{unsubscribe_url}>"
     message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     message.set_content(f"{text_body}\n\nلغو عضویت: {unsubscribe_url}")
     if html_body:
         safe_url = unsubscribe_url.replace("&", "&amp;").replace('"', "&quot;")
-        html = html_body + f'<hr><p><a href="{safe_url}">لغو عضویت</a></p>'
-        message.add_alternative(html, subtype="html")
+        message.add_alternative(html_body + f'<hr><p><a href="{safe_url}">لغو عضویت</a></p>', subtype="html")
     await aiosmtplib.send(
-        message,
-        hostname=config.host,
-        port=config.port,
-        username=config.username,
-        password=config.password,
-        start_tls=config.use_starttls,
-        use_tls=config.use_ssl,
+        message, hostname=config.host, port=config.port, username=config.username,
+        password=config.password, start_tls=config.use_starttls, use_tls=config.use_ssl,
         timeout=timeout,
     )
-    return "accepted_by_smtp"
+    return message["Message-ID"]
