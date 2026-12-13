@@ -173,18 +173,20 @@ async def review_campaign(query: CallbackQuery) -> None:
         if campaign is None:
             await query.answer("کمپین پیدا نشد", show_alert=True)
             return
-        account = await session.get(EmailAccount, campaign.account_id)
+        account_ids = campaign.selected_account_ids or [campaign.account_id]
+        accounts = list((await session.scalars(select(EmailAccount).where(EmailAccount.id.in_(account_ids)))).all())
         count = await session.scalar(select(func.count()).select_from(Recipient).where(
             Recipient.consented.is_(True), Recipient.unsubscribed.is_(False), Recipient.consent_source.is_not(None)))
+        count = min(count or 0, campaign.target_count or (count or 0))
     preview = escape(campaign.text_body[:700])
     schedule = campaign.scheduled_at.astimezone(ZoneInfo(settings.app_timezone)).strftime("%Y-%m-%d %H:%M") if campaign.scheduled_at else "بلافاصله پس از تأیید"
     body = (
         f"🔍 <b>بررسی کمپین #{campaign.id}</b>\n\n"
-        f"نام: {escape(campaign.name)}\nفرستنده: {escape(account.sender_email if account else 'ناموجود')}\n"
-        f"موضوع: {escape(campaign.subject)}\nگیرندگان واجد شرایط: <b>{count or 0}</b>\n"
-        f"زمان: {schedule}\nوضعیت: {campaign.status.value}\n\n"
+        f"نام: {escape(campaign.name)}\nفرستنده‌ها: {escape(', '.join(a.sender_email for a in accounts))}\n"
+        f"موضوع: {escape(campaign.subject)}\nتعداد هدف: <b>{campaign.target_count or 0}</b> | واجد شرایط: <b>{count or 0}</b>\n"
+        f"مدت پخش: {campaign.duration_seconds // 60} دقیقه\nزمان: {schedule}\nوضعیت: {campaign.status.value}\n\n"
         f"<pre>{preview}</pre>\n\n"
-        "تأیید نهایی، ارسال واقعی به تمام گیرندگان دارای رضایت معتبر را در صف قرار می‌دهد."
+        "تأیید نهایی، تعداد تعیین‌شده را فقط برای گیرندگان دارای رضایت معتبر و لغو‌اشتراک‌نکرده در صف قرار می‌دهد."
     )
     kb = InlineKeyboardBuilder()
     if campaign.status == CampaignStatus.DRAFT:
@@ -211,12 +213,15 @@ async def approve_campaign(query: CallbackQuery) -> None:
         if campaign is None or campaign.status != CampaignStatus.DRAFT:
             await query.answer("این پیش‌نویس دیگر قابل تأیید نیست.", show_alert=True)
             return
-        account = await session.get(EmailAccount, campaign.account_id)
-        if account is None or not account.active:
-            await query.answer("حساب فرستنده فعال نیست.", show_alert=True)
+        account_ids = campaign.selected_account_ids or [campaign.account_id]
+        accounts = list((await session.scalars(select(EmailAccount).where(
+            EmailAccount.id.in_(account_ids), EmailAccount.active.is_(True)).order_by(EmailAccount.id))).all())
+        if len(accounts) != len(account_ids):
+            await query.answer("یکی از حساب‌های فرستنده فعال نیست.", show_alert=True)
             return
         recipients = list((await session.scalars(select(Recipient).where(
-            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False)).order_by(Recipient.id))).all())
+            Recipient.consented.is_(True), Recipient.unsubscribed.is_(False),
+            Recipient.consent_source.is_not(None)).order_by(Recipient.id).limit(campaign.target_count or settings.max_recipients_per_campaign))).all())
         recipient_count = len(recipients)
         if not recipients:
             await query.answer("گیرنده واجد شرایطی وجود ندارد.", show_alert=True)
@@ -224,13 +229,18 @@ async def approve_campaign(query: CallbackQuery) -> None:
         if recipient_count > settings.max_recipients_per_campaign:
             await query.answer(f"تعداد گیرندگان از سقف {settings.max_recipients_per_campaign} بیشتر است.", show_alert=True)
             return
-        for recipient in recipients:
+        start_at = datetime.now(timezone.utc)
+        span = campaign.duration_seconds or 0
+        for index, recipient in enumerate(recipients):
+            due_at = start_at + timedelta(seconds=(span * index / max(recipient_count - 1, 1)))
+            sender_id = account_ids[index % len(account_ids)]
             session.add(Delivery(campaign_id=campaign.id, recipient_id=recipient.id,
+                sender_account_id=sender_id, scheduled_for=due_at,
                 status="queued", idempotency_key=f"{campaign.id}:{recipient.id}"))
         campaign.approved_by = query.from_user.id
         campaign.approved_at = datetime.now(timezone.utc)
-        scheduled_for_later = bool(campaign.scheduled_at and campaign.scheduled_at > datetime.now(timezone.utc))
-        campaign.status = CampaignStatus.SCHEDULED if scheduled_for_later else CampaignStatus.RUNNING
+        scheduled_for_later = False
+        campaign.status = CampaignStatus.RUNNING
         await write_audit(session, actor=query.from_user.id, action="campaign.approved",
             target_type="campaign", target_id=str(campaign.id),
             details={"recipient_count": recipient_count, "scheduled": scheduled_for_later})
@@ -248,7 +258,7 @@ async def approve_campaign(query: CallbackQuery) -> None:
             return
     await query.message.answer(
         f"✅ کمپین #{campaign_id} تأیید شد.\nگیرندگان: {recipient_count}\n"
-        + ("⏰ برای زمان تعیین‌شده برنامه‌ریزی شد." if scheduled_for_later else "🚀 ارسال در صف قرار گرفت.")
+        + (f"⏱️ ارسال طی {campaign.duration_seconds // 60} دقیقه پخش می‌شود." if campaign.duration_seconds else "🚀 ارسال در صف قرار گرفت.")
     )
     await query.answer("کمپین تأیید شد.")
 
