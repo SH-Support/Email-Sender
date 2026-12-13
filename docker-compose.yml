@@ -78,3 +78,4 @@ services:
 volumes:
   mail_commander_db:
   mail_commander_redis:
+  mail_commander_backups:
