@@ -128,4 +128,3 @@ async def list_reports(query: CallbackQuery) -> None:
         )
     await query.message.answer(body)
     await query.answer()
-\n
