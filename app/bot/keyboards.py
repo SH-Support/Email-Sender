@@ -44,7 +44,7 @@ def section_menu(section: str) -> InlineKeyboardMarkup:
             ("📤 خروجی CSV", "recipient:export"),
         ],
         "campaigns": [("➕ ساخت کمپین", "campaign:create"), ("📋 کمپین‌ها", "campaign:list")],
-        "templates": [("➕ قالب جدید", "template:add"), ("📋 قالب‌ها", "template:list")],
+        "templates": [("📚 قالب‌های آماده", "template:ready"), ("➕ ساخت قالب شخصی", "template:add"), ("🗃 قالب‌های من", "template:mine"), ("🌐 قالب‌های عمومی", "template:public")],
         "reports": [("📊 آمار ارسال", "report:summary"), ("🧾 گزارش خطاها", "report:errors")],
         "settings": [("⏱ محدودیت ارسال", "settings:limits"), ("🌍 منطقه زمانی", "settings:timezone")],
         "security": [("👤 مدیران", "security:admins"), ("📜 گزارش فعالیت", "security:audit")],
