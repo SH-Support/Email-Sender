@@ -1,5 +1,5 @@
 from aiogram.types import InlineKeyboardMarkup
-from aiogram.utils.keyboard import InlineKeyboardBuilder
+from app.bot.styled_keyboard import InlineKeyboardBuilder
 from app.bot.handlers.texts import get_button_text
 
 
@@ -23,7 +23,7 @@ async def settings_menu() -> InlineKeyboardMarkup:
         ("settings:limits", "⏱ محدودیت‌های ارسال"),
         ("settings:timezone", "🌍 منطقه زمانی"),
         ("security:admins", "👤 مدیریت مدیران"),
-        ("textedit:list", "📝 مدیریت متن‌ها"),
+        ("settings:button_styles", "🎨 مدیریت رنگ دکمه‌ها"),\n        ("textedit:list", "📝 مدیریت متن‌ها"),
     ]
     for callback, default in items:
         kb.button(text=await get_button_text(callback, default), callback_data=callback)

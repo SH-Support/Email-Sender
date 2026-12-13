@@ -9,7 +9,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
-from aiogram.utils.keyboard import InlineKeyboardBuilder
+from app.bot.styled_keyboard import InlineKeyboardBuilder
 from sqlalchemy import select, func
 from app.bot.keyboards import section_menu
 from app.core.config import settings
