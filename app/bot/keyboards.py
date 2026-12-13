@@ -54,5 +54,5 @@ def section_menu(section: str) -> InlineKeyboardMarkup:
     for label, data in actions.get(section, []):
         kb.button(text=label, callback_data=data)
     kb.button(text="🔙 بازگشت", callback_data="menu:home")
-    kb.adjust(1)
+    kb.adjust(2, 2, 1) if section == "templates" else kb.adjust(1)
     return kb.as_markup()
