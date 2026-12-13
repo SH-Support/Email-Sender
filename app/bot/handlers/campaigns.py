@@ -243,18 +243,135 @@ async def list_campaigns(query: CallbackQuery) -> None:
         await query.answer("دسترسی مجاز نیست", show_alert=True)
         return
     async with SessionLocal() as session:
-        rows = list((await session.scalars(select(Campaign).order_by(Campaign.id.desc()).limit(15))).all())
+        rows = list((await session.scalars(select(Campaign).order_by(Campaign.id.desc()).limit(12))).all())
     if not rows:
-        body = "هنوز کمپینی ثبت نشده است."
+        await query.message.edit_text("هنوز کمپینی ثبت نشده است.", reply_markup=section_menu("campaigns"))
     else:
-        body = "📨 <b>آخرین کمپین‌ها</b>\n\n" + "\n".join(
-            f"#{row.id} · {escape(row.name)} · {row.status.value}" for row in rows)
-    await query.message.edit_text(body, reply_markup=section_menu("campaigns"), parse_mode="HTML")
+        body = "📨 <b>آخرین کمپین‌ها</b>\nبرای مدیریت هر کمپین، دکمه مربوط به آن را انتخاب کنید."
+        kb = InlineKeyboardBuilder()
+        for row in rows:
+            kb.button(text=f"#{row.id} · {row.name[:24]} · {row.status.value}", callback_data=f"campaign:stats:{row.id}")
+            if row.status == CampaignStatus.RUNNING:
+                kb.button(text=f"⏸ توقف #{row.id}", callback_data=f"campaign:pause:{row.id}")
+            elif row.status == CampaignStatus.PAUSED:
+                kb.button(text=f"▶️ ادامه #{row.id}", callback_data=f"campaign:resume:{row.id}")
+            if row.status in {CampaignStatus.DRAFT, CampaignStatus.SCHEDULED, CampaignStatus.RUNNING, CampaignStatus.PAUSED}:
+                kb.button(text=f"✖️ لغو #{row.id}", callback_data=f"campaign:cancel:{row.id}")
+        kb.button(text="🔙 بازگشت", callback_data="menu:home")
+        kb.adjust(1)
+        await query.message.edit_text(body, reply_markup=kb.as_markup(), parse_mode="HTML")
+    await query.answer()
+
+
+@router.callback_query(F.data.startswith("campaign:stats:"))
+async def campaign_stats(query: CallbackQuery) -> None:
+    if query.from_user.id != settings.owner_telegram_id:
+        await query.answer("دسترسی مجاز نیست", show_alert=True)
+        return
+    campaign_id = int(query.data.rsplit(":", 1)[1])
+    async with SessionLocal() as session:
+        campaign = await session.get(Campaign, campaign_id)
+        if campaign is None:
+            await query.answer("کمپین پیدا نشد", show_alert=True)
+            return
+        rows = (await session.execute(
+            select(Delivery.status, func.count()).where(Delivery.campaign_id == campaign_id).group_by(Delivery.status)
+        )).all()
+    counts = {status: count for status, count in rows}
+    body = (
+        f"📊 <b>گزارش کمپین #{campaign.id}</b>\n"
+        f"نام: {escape(campaign.name)}\nوضعیت: {campaign.status.value}\n\n"
+        f"در صف: {counts.get('queued', 0)}\n"
+        f"در حال ارسال: {counts.get('sending', 0)}\n"
+        f"ارسال‌شده: {counts.get('sent', 0)}\n"
+        f"ناموفق: {counts.get('failed', 0)}\n"
+        f"ردشده: {counts.get('skipped', 0)}\n"
+        f"نامشخص (وقفه worker): {counts.get('uncertain', 0)}"
+    )
+    kb = InlineKeyboardBuilder()
+    if campaign.status == CampaignStatus.RUNNING:
+        kb.button(text="⏸ توقف", callback_data=f"campaign:pause:{campaign_id}")
+    elif campaign.status == CampaignStatus.PAUSED:
+        kb.button(text="▶️ ادامه", callback_data=f"campaign:resume:{campaign_id}")
+    if campaign.status in {CampaignStatus.DRAFT, CampaignStatus.SCHEDULED, CampaignStatus.RUNNING, CampaignStatus.PAUSED}:
+        kb.button(text="✖️ لغو کمپین", callback_data=f"campaign:cancel:{campaign_id}")
+    kb.button(text="🔙 بازگشت", callback_data="campaign:list")
+    kb.adjust(1)
+    await query.message.answer(body, reply_markup=kb.as_markup(), parse_mode="HTML")
+    await query.answer()
+
+
+@router.callback_query(F.data.startswith("campaign:pause:"))
+async def pause_campaign(query: CallbackQuery) -> None:
+    if query.from_user.id != settings.owner_telegram_id:
+        await query.answer("دسترسی مجاز نیست", show_alert=True)
+        return
+    campaign_id = int(query.data.rsplit(":", 1)[1])
+    async with SessionLocal() as session:
+        campaign = await session.get(Campaign, campaign_id)
+        if campaign is None or campaign.status != CampaignStatus.RUNNING:
+            await query.answer("این کمپین در حال اجرا نیست.", show_alert=True)
+            return
+        campaign.status = CampaignStatus.PAUSED
+        await write_audit(session, actor=query.from_user.id, action="campaign.paused", target_type="campaign", target_id=str(campaign_id))
+        await session.commit()
+    await query.message.answer(f"⏸ کمپین #{campaign_id} متوقف شد. ارسال جاری ممکن است تکمیل شود.")
+    await query.answer()
+
+
+@router.callback_query(F.data.startswith("campaign:resume:"))
+async def resume_campaign(query: CallbackQuery) -> None:
+    if query.from_user.id != settings.owner_telegram_id:
+        await query.answer("دسترسی مجاز نیست", show_alert=True)
+        return
+    campaign_id = int(query.data.rsplit(":", 1)[1])
+    async with SessionLocal() as session:
+        campaign = await session.get(Campaign, campaign_id)
+        if campaign is None or campaign.status != CampaignStatus.PAUSED:
+            await query.answer("این کمپین متوقف‌شده نیست.", show_alert=True)
+            return
+        campaign.status = CampaignStatus.RUNNING
+        await write_audit(session, actor=query.from_user.id, action="campaign.resumed", target_type="campaign", target_id=str(campaign_id))
+        await session.commit()
+    try:
+        send_campaign.delay(campaign_id)
+    except Exception:
+        async with SessionLocal() as session:
+            campaign = await session.get(Campaign, campaign_id)
+            if campaign:
+                campaign.status = CampaignStatus.PAUSED
+                await session.commit()
+        await query.answer("صف ارسال در دسترس نیست.", show_alert=True)
+        return
+    await query.message.answer(f"▶️ ارسال کمپین #{campaign_id} ادامه یافت.")
+    await query.answer()
+
+
+@router.callback_query(F.data.startswith("campaign:cancel:"))
+async def cancel_campaign_action(query: CallbackQuery) -> None:
+    if query.from_user.id != settings.owner_telegram_id:
+        await query.answer("دسترسی مجاز نیست", show_alert=True)
+        return
+    campaign_id = int(query.data.rsplit(":", 1)[1])
+    async with SessionLocal() as session:
+        campaign = await session.get(Campaign, campaign_id)
+        if campaign is None or campaign.status in {CampaignStatus.COMPLETED, CampaignStatus.CANCELLED, CampaignStatus.FAILED}:
+            await query.answer("این کمپین قابل لغو نیست.", show_alert=True)
+            return
+        campaign.status = CampaignStatus.CANCELLED
+        await session.execute(
+            __import__("sqlalchemy").update(Delivery).where(
+                Delivery.campaign_id == campaign_id, Delivery.status == "queued"
+            ).values(status="cancelled")
+        )
+        await write_audit(session, actor=query.from_user.id, action="campaign.cancelled", target_type="campaign", target_id=str(campaign_id))
+        await session.commit()
+    await query.message.answer(f"✖️ کمپین #{campaign_id} لغو شد.")
     await query.answer()
 
 
 @router.message(F.text == "/cancel")
-async def cancel_campaign(message: Message, state: FSMContext) -> None:
+async def cancel_campaign_wizard(message: Message, state: FSMContext) -> None:
     if await state.get_state():
         await state.clear()
         await message.answer("ساخت کمپین لغو شد.")
