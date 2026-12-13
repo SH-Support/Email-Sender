@@ -3,6 +3,8 @@ services:
     build: .
     command: alembic upgrade head
     env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://mailcommander:${POSTGRES_PASSWORD}@postgres:5432/mailcommander
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -10,6 +12,8 @@ services:
     build: .
     command: python -m app
     env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://mailcommander:${POSTGRES_PASSWORD}@postgres:5432/mailcommander
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -18,6 +22,8 @@ services:
     build: .
     command: celery -A app.workers.celery_app:celery_app worker --loglevel=INFO
     env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://mailcommander:${POSTGRES_PASSWORD}@postgres:5432/mailcommander
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -26,6 +32,8 @@ services:
     build: .
     command: celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
     env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://mailcommander:${POSTGRES_PASSWORD}@postgres:5432/mailcommander
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
